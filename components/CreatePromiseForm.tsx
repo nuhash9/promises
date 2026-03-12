@@ -9,12 +9,27 @@ interface CreatePromiseFormProps {
   currentUser: User;
 }
 
+function formatDateTimeLocal(date: Date): string {
+  const year = date.getFullYear();
+  const month = `${date.getMonth() + 1}`.padStart(2, '0');
+  const day = `${date.getDate()}`.padStart(2, '0');
+  const hours = `${date.getHours()}`.padStart(2, '0');
+  const minutes = `${date.getMinutes()}`.padStart(2, '0');
+
+  return `${year}-${month}-${day}T${hours}:${minutes}`;
+}
+
+function getDefaultDeadlineValue(): string {
+  return formatDateTimeLocal(new Date(Date.now() + 24 * 60 * 60 * 1000));
+}
+
 export default function CreatePromiseForm({ users, currentUser }: CreatePromiseFormProps) {
   const [isPending, startTransition] = useTransition();
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedUser, setSelectedUser] = useState<string | null>(null);
   const [description, setDescription] = useState('');
   const [stake, setStake] = useState(10);
+  const [deadlineLocal, setDeadlineLocal] = useState(getDefaultDeadlineValue);
   const [showResults, setShowResults] = useState(false);
   const [error, setError] = useState('');
 
@@ -45,19 +60,37 @@ export default function CreatePromiseForm({ users, currentUser }: CreatePromiseF
       return;
     }
 
+    if (!deadlineLocal) {
+      setError('Please choose a deadline');
+      return;
+    }
+
+    const deadline = new Date(deadlineLocal).getTime();
+
+    if (Number.isNaN(deadline)) {
+      setError('Please choose a valid deadline');
+      return;
+    }
+
+    if (deadline <= Date.now()) {
+      setError('Deadline must be in the future');
+      return;
+    }
+
     if (currentUser.trust < stake) {
       setError('You don\'t have enough trust');
       return;
     }
 
     startTransition(async () => {
-      const result = await createPromise(selectedUser, description.trim(), stake);
+      const result = await createPromise(selectedUser, description.trim(), stake, deadline);
       
       if (result.success) {
         setSearchTerm('');
         setSelectedUser(null);
         setDescription('');
         setStake(10);
+        setDeadlineLocal(getDefaultDeadlineValue());
       } else {
         setError(result.error || 'Failed to create promise');
       }
@@ -170,12 +203,31 @@ export default function CreatePromiseForm({ users, currentUser }: CreatePromiseF
           </p>
         </div>
 
+        {/* Deadline */}
+        <div>
+          <label className="block text-xs font-semibold text-stone-500 uppercase tracking-wide mb-2">
+            Deadline
+          </label>
+          <input
+            type="datetime-local"
+            value={deadlineLocal}
+            onChange={(e) => setDeadlineLocal(e.target.value)}
+            min={formatDateTimeLocal(new Date())}
+            required
+            className="w-full px-4 py-3 border border-stone-200 focus:outline-none focus:border-stone-400 transition bg-stone-50"
+          />
+          <p className="mt-2 text-sm text-stone-500">
+            The promisee can only mark this promise broken after the deadline passes.
+          </p>
+        </div>
+
         {/* Outcome Explanation */}
         <div className="bg-stone-50 border border-stone-200 p-4 text-sm">
           <p className="font-medium text-stone-700 mb-2">How it works:</p>
           <ul className="space-y-1 text-stone-600">
             <li><strong>Promise kept:</strong> You get stake back + 50% bonus ({stake + Math.floor(stake * 0.5)} trust), they get {Math.floor(stake * 0.5)} trust</li>
-            <li><strong>Promise broken:</strong> They get your stake ({stake} trust)</li>
+            <li><strong>Promise marked broken:</strong> After the deadline, they can propose a broken outcome and you get 24 hours to accept or dispute it</li>
+            <li><strong>Disputed:</strong> Each side loses 10% of the stake, and you receive the remainder back</li>
           </ul>
         </div>
 

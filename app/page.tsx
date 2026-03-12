@@ -59,12 +59,16 @@ export default async function Home() {
     .filter(p => p.promiserId === user.id && p.status === 'pending')
     .sort((a, b) => b.createdAt - a.createdAt);
 
+  const resolutionPending = promises
+    .filter(p => p.status === 'broken_pending')
+    .sort((a, b) => (b.resolutionProposedAt || 0) - (a.resolutionProposedAt || 0));
+
   const active = promises
     .filter(p => p.status === 'accepted')
     .sort((a, b) => b.createdAt - a.createdAt);
 
   const history = promises
-    .filter(p => ['kept', 'broken', 'declined'].includes(p.status))
+    .filter(p => ['kept', 'broken', 'declined', 'disputed', 'expired'].includes(p.status))
     .sort((a, b) => (b.resolvedAt || 0) - (a.resolvedAt || 0));
 
   // Calculate stats
@@ -126,6 +130,19 @@ export default async function Home() {
             users={users}
             currentUserId={user.id}
             title="Awaiting Response"
+            emptyMessage=""
+          />
+        </div>
+      )}
+
+      {/* Broken Rulings Awaiting Confirmation */}
+      {resolutionPending.length > 0 && (
+        <div className="mb-12">
+          <PromiseList
+            promises={resolutionPending}
+            users={users}
+            currentUserId={user.id}
+            title="Awaiting Resolution"
             emptyMessage=""
           />
         </div>
