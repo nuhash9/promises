@@ -12,7 +12,10 @@ import {
   acceptPromise as acceptPromiseInStore,
   declinePromise as declinePromiseInStore,
   cancelPromise as cancelPromiseInStore,
-  resolvePromise as resolvePromiseInStore,
+  markPromiseKept as markPromiseKeptInStore,
+  markPromiseBroken as markPromiseBrokenInStore,
+  acceptBrokenPromise as acceptBrokenPromiseInStore,
+  disputePromise as disputePromiseInStore,
 } from './store';
 
 const SESSION_COOKIE = 'promises_session';
@@ -93,7 +96,8 @@ export async function fetchUserById(userId: string) {
 export async function createPromise(
   promiseeId: string,
   description: string,
-  stake: number
+  stake: number,
+  deadline: number
 ): Promise<{ success: boolean; error?: string }> {
   const user = await getCurrentUser();
   
@@ -112,12 +116,20 @@ export async function createPromise(
   if (stake < 1) {
     return { success: false, error: 'Stake must be at least 1 trust' };
   }
+
+  if (!Number.isFinite(deadline)) {
+    return { success: false, error: 'Please choose a valid deadline' };
+  }
+
+  if (deadline <= Date.now()) {
+    return { success: false, error: 'Deadline must be in the future' };
+  }
   
   if (user.trust < stake) {
     return { success: false, error: 'You don\'t have enough trust' };
   }
   
-  createPromiseInStore(user.id, promiseeId, description.trim(), stake);
+  createPromiseInStore(user.id, promiseeId, description.trim(), stake, deadline);
   
   revalidatePath('/');
   return { success: true };
@@ -174,9 +186,8 @@ export async function cancelPromise(promiseId: string): Promise<{ success: boole
   return { success: true };
 }
 
-export async function resolvePromise(
-  promiseId: string,
-  kept: boolean
+export async function markPromiseKept(
+  promiseId: string
 ): Promise<{ success: boolean; error?: string }> {
   const user = await getCurrentUser();
   
@@ -184,12 +195,72 @@ export async function resolvePromise(
     return { success: false, error: 'Not authenticated' };
   }
   
-  const result = resolvePromiseInStore(promiseId, user.id, kept);
+  const result = markPromiseKeptInStore(promiseId, user.id);
   
   if (!result) {
-    return { success: false, error: 'Cannot resolve this promise' };
+    return { success: false, error: 'Cannot mark this promise as kept' };
   }
   
+  revalidatePath('/');
+  return { success: true };
+}
+
+export async function markPromiseBroken(
+  promiseId: string
+): Promise<{ success: boolean; error?: string }> {
+  const user = await getCurrentUser();
+
+  if (!user) {
+    return { success: false, error: 'Not authenticated' };
+  }
+
+  const result = markPromiseBrokenInStore(promiseId, user.id);
+
+  if (!result) {
+    return {
+      success: false,
+      error: 'You can only mark a promise broken after its deadline passes',
+    };
+  }
+
+  revalidatePath('/');
+  return { success: true };
+}
+
+export async function acceptBrokenPromise(
+  promiseId: string
+): Promise<{ success: boolean; error?: string }> {
+  const user = await getCurrentUser();
+
+  if (!user) {
+    return { success: false, error: 'Not authenticated' };
+  }
+
+  const result = acceptBrokenPromiseInStore(promiseId, user.id);
+
+  if (!result) {
+    return { success: false, error: 'Cannot accept this broken ruling' };
+  }
+
+  revalidatePath('/');
+  return { success: true };
+}
+
+export async function disputePromise(
+  promiseId: string
+): Promise<{ success: boolean; error?: string }> {
+  const user = await getCurrentUser();
+
+  if (!user) {
+    return { success: false, error: 'Not authenticated' };
+  }
+
+  const result = disputePromiseInStore(promiseId, user.id);
+
+  if (!result) {
+    return { success: false, error: 'Cannot dispute this ruling' };
+  }
+
   revalidatePath('/');
   return { success: true };
 }

@@ -5,16 +5,28 @@ export interface User {
   createdAt: number;
 }
 
-export type PromiseStatus = 'pending' | 'accepted' | 'kept' | 'broken' | 'declined';
+export type PromiseStatus =
+  | 'pending'
+  | 'accepted'
+  | 'broken_pending'
+  | 'kept'
+  | 'broken'
+  | 'declined'
+  | 'disputed'
+  | 'expired';
 
 export interface Promise {
   id: string;
   promiserId: string;
   promiseeId: string;
   description: string;
-  stake: number; // amount each party puts in
+  stake: number; // amount the promiser locks when creating the promise
   status: PromiseStatus;
   createdAt: number;
+  deadline: number;
+  resolutionProposedAt?: number;
+  disputeWindowEndsAt?: number;
+  disputedAt?: number;
   resolvedAt?: number;
 }
 
