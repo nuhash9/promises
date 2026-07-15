@@ -1,181 +1,241 @@
 'use client';
 
 import { useState, useTransition } from 'react';
-import { Promise, User } from '@/types';
-import { acceptPromise, declinePromise, cancelPromise, resolvePromise } from '@/lib/actions';
+import type { PromiseWithPeople, SelfOutcome } from '@/types';
+import {
+  acceptPromise,
+  blockUser,
+  cancelPromise,
+  declinePromise,
+  reportPromise,
+  respondToOutcome,
+  saveRepairPlan,
+  submitOutcome,
+} from '@/lib/actions';
 
 interface PromiseCardProps {
-  promise: Promise;
-  promiser: User | undefined;
-  promisee: User | undefined;
+  promise: PromiseWithPeople;
   currentUserId: string;
 }
 
-export default function PromiseCard({ promise, promiser, promisee, currentUserId }: PromiseCardProps) {
-  const [isPending, startTransition] = useTransition();
+const STATUS_LABELS: Record<PromiseWithPeople['status'], string> = {
+  proposed: 'Proposed',
+  active: 'In progress',
+  awaiting_confirmation: 'Compare perspectives',
+  kept: 'Kept together',
+  needs_repair: 'Needs repair',
+  repaired: 'Repair shared',
+  declined: 'Declined',
+  cancelled: 'Withdrawn',
+  expired: 'Expired',
+  no_shared_resolution: 'No shared resolution',
+};
+
+const OUTCOME_OPTIONS: Array<{ value: SelfOutcome; label: string }> = [
+  { value: 'completed', label: 'Completed as agreed' },
+  { value: 'partly_completed', label: 'Partly completed' },
+  { value: 'unable', label: 'Unable to complete' },
+  { value: 'needs_change', label: 'The agreement needs to change' },
+  { value: 'waiting', label: 'Waiting on something outside my control' },
+];
+
+function formatDate(timestamp: number) {
+  return new Intl.DateTimeFormat(undefined, {
+    month: 'short',
+    day: 'numeric',
+    year: new Date(timestamp).getFullYear() !== new Date().getFullYear() ? 'numeric' : undefined,
+    hour: 'numeric',
+    minute: '2-digit',
+  }).format(timestamp);
+}
+
+function outcomeLabel(outcome: SelfOutcome | null) {
+  return OUTCOME_OPTIONS.find(option => option.value === outcome)?.label || 'Outcome shared';
+}
+
+export default function PromiseCard({ promise, currentUserId }: PromiseCardProps) {
+  const [mode, setMode] = useState<'checkin' | 'respond' | 'repair' | 'report' | 'block' | null>(null);
+  const [selfOutcome, setSelfOutcome] = useState<SelfOutcome>('completed');
+  const [note, setNote] = useState('');
+  const [perspective, setPerspective] = useState<'aligned' | 'different_view'>('aligned');
+  const [repairPlan, setRepairPlan] = useState('');
   const [error, setError] = useState('');
-  
-  const isPromiser = currentUserId === promise.promiserId;
-  const isPromisee = currentUserId === promise.promiseeId;
+  const [success, setSuccess] = useState('');
+  const [isPending, startTransition] = useTransition();
 
-  const statusColors = {
-    pending: 'bg-stone-100 text-stone-600 border-stone-200',
-    accepted: 'bg-stone-800 text-white border-stone-800',
-    kept: 'bg-white text-stone-800 border-stone-800',
-    broken: 'bg-red-50 text-red-900 border-red-200',
-    declined: 'bg-stone-50 text-stone-400 border-stone-200 decoration-line-through',
-  };
+  const isPromiser = promise.promiserId === currentUserId;
+  const isPromisee = promise.promiseeId === currentUserId;
+  const otherPerson = isPromiser ? promise.promisee : promise.promiser;
 
-  const statusLabels = {
-    pending: 'Pending',
-    accepted: 'In Progress',
-    kept: 'Kept',
-    broken: 'Broken',
-    declined: 'Declined',
-  };
-
-  const canAccept = isPromisee && promise.status === 'pending';
-  const canDecline = isPromisee && promise.status === 'pending';
-  const canCancel = isPromiser && promise.status === 'pending';
-  const canResolve = isPromisee && promise.status === 'accepted';
-
-  const handleAccept = () => {
+  const run = (action: () => Promise<{ success: boolean; error?: string }>, successMessage?: string) => {
     setError('');
+    setSuccess('');
     startTransition(async () => {
-      const result = await acceptPromise(promise.id);
+      const result = await action();
       if (!result.success) {
-        setError(result.error || 'Failed to accept promise');
+        setError(result.error || 'This action could not be completed');
+        return;
       }
+      setMode(null);
+      if (successMessage) setSuccess(successMessage);
     });
   };
 
-  const handleDecline = () => {
-    setError('');
-    startTransition(async () => {
-      const result = await declinePromise(promise.id);
-      if (!result.success) {
-        setError(result.error || 'Failed to decline promise');
-      }
-    });
+  const handleCheckIn = (event: React.FormEvent) => {
+    event.preventDefault();
+    run(() => submitOutcome(promise.id, selfOutcome, note), 'Your perspective was shared.');
   };
 
-  const handleCancel = () => {
-    setError('');
-    startTransition(async () => {
-      const result = await cancelPromise(promise.id);
-      if (!result.success) {
-        setError(result.error || 'Failed to cancel promise');
-      }
-    });
+  const handleResponse = (event: React.FormEvent) => {
+    event.preventDefault();
+    run(() => respondToOutcome(promise.id, perspective, note), 'Your perspective was shared.');
   };
 
-  const handleResolve = (kept: boolean) => {
-    setError('');
-    startTransition(async () => {
-      const result = await resolvePromise(promise.id, kept);
-      if (!result.success) {
-        setError(result.error || 'Failed to resolve promise');
-      }
-    });
+  const handleRepair = (event: React.FormEvent) => {
+    event.preventDefault();
+    run(() => saveRepairPlan(promise.id, repairPlan), 'Your repair step was shared.');
+  };
+
+  const handleReport = (event: React.FormEvent) => {
+    event.preventDefault();
+    run(() => reportPromise(promise.id, note), 'Report received. Thank you for telling us.');
   };
 
   return (
-    <div className="bg-white border border-stone-200 p-6 transition-all duration-200 group hover:border-stone-400">
-      <div className="flex justify-between items-start mb-4">
-        <div className="flex-1">
-          <p className="text-sm font-medium text-stone-500 uppercase tracking-wider">
-            <span className="text-stone-900">@{promiser?.username}</span>
-            <span className="text-stone-300 mx-2">&rarr;</span>
-            <span className="text-stone-900">@{promisee?.username}</span>
-          </p>
+    <article className={`commitment-card status-${promise.status}`}>
+      <div className="card-topline">
+        <div className="relationship-line">
+          <span className="avatar-dot" aria-hidden="true">{otherPerson.username.slice(0, 1).toUpperCase()}</span>
+          <span>{isPromiser ? 'To' : 'From'} <strong>@{otherPerson.username}</strong></span>
         </div>
-        <span className={`text-xs px-2 py-1 border ${statusColors[promise.status]} font-medium uppercase tracking-wide`}>
-          {statusLabels[promise.status]}
-        </span>
+        <span className="status-pill">{STATUS_LABELS[promise.status]}</span>
       </div>
 
-      <p className="text-stone-900 mb-6 text-xl font-serif leading-relaxed">
-        {promise.description}
-      </p>
-
-      {error && (
-        <div className="mb-3 p-2 bg-red-50 border border-red-200 text-red-700 text-sm">
-          {error}
-        </div>
-      )}
-
-      <div className="flex justify-between items-center">
-        <div className="text-sm text-stone-500">
-          <span className="font-medium text-stone-700">{promise.stake} trust</span> at stake
-        </div>
-
-        <div className="flex gap-3">
-          {canAccept && (
-            <button
-              onClick={handleAccept}
-              disabled={isPending}
-              className="bg-green-100 border border-green-200 text-green-900 px-4 py-2 text-xs uppercase tracking-wider font-semibold hover:bg-green-200 transition disabled:opacity-50"
-            >
-              Accept
-            </button>
-          )}
-          
-          {canDecline && (
-            <button
-              onClick={handleDecline}
-              disabled={isPending}
-              className="bg-white border border-stone-300 text-stone-600 px-4 py-2 text-xs uppercase tracking-wider font-semibold hover:bg-stone-50 transition disabled:opacity-50"
-            >
-              Decline
-            </button>
-          )}
-
-          {canResolve && (
-            <>
-              <button
-                onClick={() => handleResolve(true)}
-                disabled={isPending}
-                className="bg-green-100 border border-green-200 text-green-900 px-4 py-2 text-xs uppercase tracking-wider font-semibold hover:bg-green-200 transition disabled:opacity-50"
-              >
-                Mark Kept
-              </button>
-              <button
-                onClick={() => handleResolve(false)}
-                disabled={isPending}
-                className="bg-white border border-red-200 text-red-700 px-4 py-2 text-xs uppercase tracking-wider font-semibold hover:bg-red-50 transition disabled:opacity-50"
-              >
-                Mark Broken
-              </button>
-            </>
-          )}
-
-          {canCancel && (
-            <button
-              onClick={handleCancel}
-              disabled={isPending}
-              className="bg-white border border-stone-300 text-stone-600 px-4 py-2 text-xs uppercase tracking-wider font-semibold hover:bg-stone-50 transition disabled:opacity-50"
-            >
-              Cancel
-            </button>
-          )}
-
-          {promise.status === 'accepted' && isPromiser && (
-            <span className="text-xs text-stone-500 font-medium uppercase tracking-wide py-2">Fulfill your promise</span>
-          )}
+      <div className="card-copy">
+        <h3>{promise.description}</h3>
+        <div className="success-check">
+          <span aria-hidden="true">✓</span>
+          <p><strong>Clear when</strong> {promise.successCriteria}</p>
         </div>
       </div>
 
-      {promise.status === 'kept' && (
-        <div className="mt-3 text-sm text-green-700 bg-green-50 border border-green-200 p-2">
-          {isPromiser ? 'You got your stake back + 50% bonus!' : 'You earned a 50% bonus for their kept promise!'}
+      {(promise.whyItMatters || promise.supportNeeded || promise.changePlan) && (
+        <dl className="agreement-context">
+          {promise.whyItMatters && <div><dt>Why it matters</dt><dd>{promise.whyItMatters}</dd></div>}
+          {promise.supportNeeded && <div><dt>Support</dt><dd>{promise.supportNeeded}</dd></div>}
+          {promise.changePlan && <div><dt>If things change</dt><dd>{promise.changePlan}</dd></div>}
+        </dl>
+      )}
+
+      {promise.selfOutcome && (
+        <div className="perspective-thread">
+          <div>
+            <span>@{promise.promiser.username} shared</span>
+            <strong>{outcomeLabel(promise.selfOutcome)}</strong>
+            {promise.selfNote && <p>{promise.selfNote}</p>}
+          </div>
+          {promise.recipientPerspective && (
+            <div>
+              <span>@{promise.promisee.username} {promise.recipientPerspective === 'aligned' ? 'agreed' : 'saw it differently'}</span>
+              {promise.recipientNote && <p>{promise.recipientNote}</p>}
+            </div>
+          )}
         </div>
       )}
 
-      {promise.status === 'broken' && (
-        <div className="mt-3 text-sm text-red-700 bg-red-50 border border-red-200 p-2">
-          {isPromisee ? 'You received their stake.' : 'They received your stake.'}
+      {promise.repairPlan && (
+        <div className="repair-note">
+          <span className="eyebrow">Repair step</span>
+          <p>{promise.repairPlan}</p>
         </div>
       )}
-    </div>
+
+      {error && <div className="form-message error-message" role="alert">{error}</div>}
+      {success && <div className="form-message success-message" role="status">{success}</div>}
+
+      {mode === 'checkin' && (
+        <form className="inline-action-form" onSubmit={handleCheckIn}>
+          <fieldset>
+            <legend>What happened?</legend>
+            <div className="choice-grid">
+              {OUTCOME_OPTIONS.map(option => (
+                <label key={option.value}>
+                  <input type="radio" name={`outcome-${promise.id}`} value={option.value} checked={selfOutcome === option.value} onChange={() => setSelfOutcome(option.value)} />
+                  <span>{option.label}</span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+          <label htmlFor={`self-note-${promise.id}`}>Add honest context</label>
+          <textarea id={`self-note-${promise.id}`} value={note} onChange={event => setNote(event.target.value)} minLength={3} maxLength={500} rows={3} required />
+          <div className="button-row"><button className="quiet-button" type="button" onClick={() => setMode(null)}>Cancel</button><button className="primary-button" type="submit" disabled={isPending}>Share my check-in</button></div>
+        </form>
+      )}
+
+      {mode === 'respond' && (
+        <form className="inline-action-form" onSubmit={handleResponse}>
+          <fieldset>
+            <legend>How does their account compare with yours?</legend>
+            <div className="choice-grid two-choices">
+              <label><input type="radio" name={`perspective-${promise.id}`} checked={perspective === 'aligned'} onChange={() => setPerspective('aligned')} /><span>Our perspectives align</span></label>
+              <label><input type="radio" name={`perspective-${promise.id}`} checked={perspective === 'different_view'} onChange={() => setPerspective('different_view')} /><span>I see it differently</span></label>
+            </div>
+          </fieldset>
+          <label htmlFor={`response-note-${promise.id}`}>Add your perspective</label>
+          <textarea id={`response-note-${promise.id}`} value={note} onChange={event => setNote(event.target.value)} minLength={3} maxLength={500} rows={3} required />
+          <p className="field-help">Only “completed as agreed” plus aligned perspectives becomes kept. Every other combination opens a repair step.</p>
+          <div className="button-row"><button className="quiet-button" type="button" onClick={() => setMode(null)}>Cancel</button><button className="primary-button" type="submit" disabled={isPending}>Share perspective</button></div>
+        </form>
+      )}
+
+      {mode === 'repair' && (
+        <form className="inline-action-form" onSubmit={handleRepair}>
+          <label htmlFor={`repair-${promise.id}`}>What concrete step will you take now?</label>
+          <textarea id={`repair-${promise.id}`} value={repairPlan} onChange={event => setRepairPlan(event.target.value)} minLength={10} maxLength={700} rows={3} placeholder="Name a repair, apology, replacement, or honest closure." required />
+          <div className="button-row"><button className="quiet-button" type="button" onClick={() => setMode(null)}>Cancel</button><button className="primary-button" type="submit" disabled={isPending}>Share repair step</button></div>
+        </form>
+      )}
+
+      {mode === 'report' && (
+        <form className="inline-action-form safety-form" onSubmit={handleReport}>
+          <label htmlFor={`report-${promise.id}`}>What is unsafe or inappropriate?</label>
+          <textarea id={`report-${promise.id}`} value={note} onChange={event => setNote(event.target.value)} minLength={5} maxLength={500} rows={3} required />
+          <div className="button-row"><button className="quiet-button" type="button" onClick={() => setMode(null)}>Cancel</button><button className="danger-button" type="submit" disabled={isPending}>Send report</button></div>
+        </form>
+      )}
+
+      {mode === 'block' && (
+        <div className="inline-action-form safety-form">
+          <p>Block @{otherPerson.username}? They will not be able to send you new proposals. Existing records remain in your private history.</p>
+          <div className="button-row"><button className="quiet-button" type="button" onClick={() => setMode(null)}>Cancel</button><button className="danger-button" type="button" onClick={() => run(() => blockUser(otherPerson.id), `@${otherPerson.username} was blocked.`)} disabled={isPending}>Block account</button></div>
+        </div>
+      )}
+
+      <div className="card-footer">
+        <div className="commitment-meta">
+          <span><strong>1</strong> promise slot</span>
+          <span className="meta-divider" aria-hidden="true">•</span>
+          <time dateTime={new Date(promise.dueAt).toISOString()} suppressHydrationWarning>Due {formatDate(promise.dueAt)}</time>
+        </div>
+
+        <div className="button-row card-actions">
+          {isPromisee && promise.status === 'proposed' && (
+            <><button className="quiet-button" onClick={() => run(() => declinePromise(promise.id))} disabled={isPending}>Decline</button><button className="primary-button" onClick={() => run(() => acceptPromise(promise.id))} disabled={isPending}>Accept</button></>
+          )}
+          {isPromiser && promise.status === 'proposed' && <button className="quiet-button" onClick={() => run(() => cancelPromise(promise.id))} disabled={isPending}>Withdraw</button>}
+          {isPromiser && promise.status === 'active' && <button className="primary-button" onClick={() => { setMode('checkin'); setNote(''); }}>Share what happened</button>}
+          {isPromisee && promise.status === 'active' && <span className="waiting-copy">Waiting for @{promise.promiser.username} to check in</span>}
+          {isPromisee && promise.status === 'awaiting_confirmation' && <button className="primary-button" onClick={() => { setMode('respond'); setNote(''); }}>Add my perspective</button>}
+          {isPromiser && promise.status === 'awaiting_confirmation' && <span className="waiting-copy">Waiting for @{promise.promisee.username}</span>}
+          {isPromiser && promise.status === 'needs_repair' && <button className="primary-button" onClick={() => setMode('repair')}>Share a repair step</button>}
+          {isPromisee && promise.status === 'needs_repair' && <span className="waiting-copy">Waiting for a repair step</span>}
+        </div>
+      </div>
+
+      <details className="card-safety-menu">
+        <summary>Safety &amp; boundaries</summary>
+        <div><button type="button" onClick={() => { setMode('report'); setNote(''); }}>Report this promise</button><button type="button" onClick={() => setMode('block')}>Block @{otherPerson.username}</button></div>
+      </details>
+    </article>
   );
 }

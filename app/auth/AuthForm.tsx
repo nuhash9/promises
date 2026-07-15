@@ -1,133 +1,97 @@
 'use client';
 
-import { useState, useTransition } from 'react';
+import { useId, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
-import { User } from '@/types';
 import { login, register } from '@/lib/actions';
 
-interface AuthFormProps {
-  existingUsers: User[];
-}
-
-export default function AuthForm({ existingUsers }: AuthFormProps) {
-  const [isLogin, setIsLogin] = useState(true);
+export default function AuthForm({ initialMode = 'login' }: { initialMode?: 'login' | 'register' }) {
+  const [mode, setMode] = useState<'login' | 'register'>(initialMode);
   const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [safetyAccepted, setSafetyAccepted] = useState(false);
   const [error, setError] = useState('');
   const [isPending, startTransition] = useTransition();
   const router = useRouter();
+  const prefix = useId();
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
+  function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
     setError('');
-
-    if (!username.trim()) {
-      setError('Please enter a username');
-      return;
-    }
-
-    if (username.length < 3) {
-      setError('Username must be at least 3 characters');
-      return;
-    }
-
     startTransition(async () => {
-      const result = isLogin 
-        ? await login(username)
-        : await register(username);
-      
-      if (result.success) {
-        router.push('/');
-        router.refresh();
-      } else {
-        setError(result.error || 'An error occurred');
+      const result = mode === 'login'
+        ? await login(username, password)
+        : await register(username, password, safetyAccepted);
+      if (!result.success) {
+        setError(result.error || 'Something went wrong');
+        return;
       }
+      router.push('/');
+      router.refresh();
     });
-  };
-
-  const handleQuickLogin = (user: User) => {
-    startTransition(async () => {
-      const result = await login(user.username);
-      if (result.success) {
-        router.push('/');
-        router.refresh();
-      }
-    });
-  };
+  }
 
   return (
-    <div className="bg-white border border-stone-200 p-10 max-w-md w-full mx-auto">
-      <h1 className="text-3xl font-serif font-bold text-center text-stone-900 mb-2">
-        {isLogin ? 'Welcome Back' : 'Join Promises'}
-      </h1>
-      <p className="text-center text-stone-500 mb-8 font-light">
-        {isLogin 
-          ? 'Sign in to manage your promises' 
-          : 'Start with 100 trust to stake on promises'}
-      </p>
-
-      {error && (
-        <div className="mb-6 p-4 bg-red-50 border border-red-200 text-red-700 text-sm">
-          {error}
-        </div>
-      )}
-
-      <form onSubmit={handleSubmit} className="space-y-6">
-        <div>
-          <label className="block text-xs font-semibold text-stone-500 uppercase tracking-wide mb-2">
-            Username
-          </label>
-          <input
-            type="text"
-            value={username}
-            onChange={(e) => setUsername(e.target.value.replace(/\s/g, ''))}
-            placeholder="Enter username"
-            disabled={isPending}
-            className="w-full px-4 py-3 border border-stone-200 focus:outline-none focus:border-stone-500 bg-stone-50 transition disabled:opacity-50"
-            autoFocus
-          />
-        </div>
-
-        <button
-          type="submit"
-          disabled={isPending}
-          className="w-full bg-green-100 border border-green-200 text-green-900 py-4 font-semibold uppercase tracking-wider hover:bg-green-200 transition disabled:opacity-50"
-        >
-          {isPending ? 'Please wait...' : (isLogin ? 'Sign In' : 'Create Account')}
-        </button>
-      </form>
-
-      <div className="mt-8 text-center">
-        <button
-          onClick={() => {
-            setIsLogin(!isLogin);
-            setError('');
-          }}
-          className="text-stone-500 hover:text-stone-800 text-sm border-b border-transparent hover:border-stone-400 transition pb-0.5"
-        >
-          {isLogin 
-            ? "Don't have an account? Sign up" 
-            : 'Already have an account? Sign in'}
-        </button>
+    <section className="rounded-[1.75rem] border border-[#d8d1c3] bg-[#fbf8f1] p-6 shadow-[0_16px_50px_rgba(24,60,46,0.10)] sm:p-8">
+      <div className="mb-7 grid grid-cols-2 rounded-full bg-[#ebe5d9] p-1" role="tablist" aria-label="Account action">
+        {(['login', 'register'] as const).map(value => (
+          <button
+            key={value}
+            type="button"
+            role="tab"
+            aria-selected={mode === value}
+            onClick={() => { setMode(value); setError(''); }}
+            className={`rounded-full px-4 py-2.5 text-sm font-bold ${mode === value ? 'bg-white text-[#183c2e] shadow-sm' : 'text-[#66736b]'}`}
+          >
+            {value === 'login' ? 'Sign in' : 'Create account'}
+          </button>
+        ))}
       </div>
-
-      {/* Demo Users */}
-      {isLogin && existingUsers.length > 0 && (
-        <div className="mt-10 pt-8 border-t border-stone-100">
-          <p className="text-xs text-stone-400 text-center uppercase tracking-wide mb-4">Quick sign in:</p>
-          <div className="flex flex-wrap gap-2 justify-center">
-            {existingUsers.slice(0, 5).map(user => (
-              <button
-                key={user.id}
-                onClick={() => handleQuickLogin(user)}
-                disabled={isPending}
-                className="px-3 py-1 bg-stone-50 border border-stone-200 text-stone-600 text-xs hover:bg-stone-100 hover:border-stone-300 transition disabled:opacity-50"
-              >
-                @{user.username}
-              </button>
-            ))}
+      <h2 className="font-display text-3xl font-bold text-[#183c2e]">{mode === 'login' ? 'Welcome back.' : 'Start with three slots.'}</h2>
+      <p className="mt-2 text-sm leading-6 text-[#66736b]">{mode === 'login' ? 'Return to the commitments you share.' : 'Use a handle your people will recognize.'}</p>
+      {error && <div role="alert" className="mt-5 rounded-xl border border-[#e9b39f] bg-[#fff3ed] p-3 text-sm text-[#8d351d]">{error}</div>}
+      <form onSubmit={handleSubmit} className="mt-6 space-y-5">
+        <div>
+          <label htmlFor={`${prefix}-username`} className="field-label">Handle</label>
+          <div className="relative">
+            <span className="pointer-events-none absolute left-4 top-3.5 text-[#66736b]">@</span>
+            <input
+              id={`${prefix}-username`}
+              className="field-input pl-9"
+              value={username}
+              onChange={event => setUsername(event.target.value.replace(/\s/g, '').toLowerCase())}
+              autoComplete="username"
+              minLength={3}
+              maxLength={24}
+              required
+            />
           </div>
         </div>
-      )}
-    </div>
+        <div>
+          <label htmlFor={`${prefix}-password`} className="field-label">Password</label>
+          <input
+            id={`${prefix}-password`}
+            className="field-input"
+            type="password"
+            value={password}
+            onChange={event => setPassword(event.target.value)}
+            autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+            minLength={10}
+            maxLength={128}
+            required
+          />
+          {mode === 'register' && <p className="field-help">Use at least 10 characters.</p>}
+        </div>
+        {mode === 'register' && (
+          <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-[#d8d1c3] bg-white/60 p-4 text-sm leading-6 text-[#4f5e55]">
+            <input className="mt-1 h-4 w-4 accent-[#183c2e]" type="checkbox" checked={safetyAccepted} onChange={event => setSafetyAccepted(event.target.checked)} required />
+            <span>I am 18+ and will not use Promises for coercion, surveillance, money, medical treatment, employment, housing, or other high-stakes decisions.</span>
+          </label>
+        )}
+        <button className="button-primary w-full" disabled={isPending} type="submit">
+          {isPending ? 'One moment…' : mode === 'login' ? 'Sign in' : 'Create private account'}
+        </button>
+      </form>
+      <p className="mt-5 text-center text-xs leading-5 text-[#66736b]">Handles are matched exactly and never listed publicly.</p>
+    </section>
   );
 }

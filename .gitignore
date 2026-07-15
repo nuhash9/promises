@@ -28,6 +28,10 @@ yarn-error.log*
 # local env files
 .env*.local
 
+# local database
+/data/*.db
+/data/*.db-*
+
 # vercel
 .vercel
 

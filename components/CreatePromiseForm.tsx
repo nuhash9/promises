@@ -1,193 +1,131 @@
 'use client';
 
-import { useState, useTransition } from 'react';
-import { User } from '@/types';
+import { useId, useState, useTransition } from 'react';
 import { createPromise } from '@/lib/actions';
 
-interface CreatePromiseFormProps {
-  users: User[];
-  currentUser: User;
+function defaultDueDate(): string {
+  const date = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+  date.setMinutes(0, 0, 0);
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 }
 
-export default function CreatePromiseForm({ users, currentUser }: CreatePromiseFormProps) {
-  const [isPending, startTransition] = useTransition();
-  const [searchTerm, setSearchTerm] = useState('');
-  const [selectedUser, setSelectedUser] = useState<string | null>(null);
+export default function CreatePromiseForm({ availableCapacity }: { availableCapacity: number }) {
+  const [promiseeUsername, setPromiseeUsername] = useState('');
   const [description, setDescription] = useState('');
-  const [stake, setStake] = useState(10);
-  const [showResults, setShowResults] = useState(false);
+  const [successCriteria, setSuccessCriteria] = useState('');
+  const [whyItMatters, setWhyItMatters] = useState('');
+  const [supportNeeded, setSupportNeeded] = useState('');
+  const [changePlan, setChangePlan] = useState('');
+  const [dueAt, setDueAt] = useState(defaultDueDate);
+  const [safetyAcknowledged, setSafetyAcknowledged] = useState(false);
   const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+  const [isPending, startTransition] = useTransition();
+  const prefix = useId();
 
-  const filteredUsers = users.filter(
-    u => 
-      u.id !== currentUser.id && 
-      u.username.toLowerCase().includes(searchTerm.toLowerCase())
-  );
+  if (availableCapacity <= 0) {
+    return (
+      <div className="rounded-[1.5rem] border border-[#d8d1c3] bg-[#fbf8f1] p-6 sm:p-8">
+        <p className="text-xs font-bold uppercase tracking-[0.18em] text-[#2f6b50]">All three slots are in use</p>
+        <h2 className="font-display mt-2 text-3xl font-bold text-[#183c2e]">Let something close before adding more.</h2>
+        <p className="mt-3 max-w-2xl leading-7 text-[#66736b]">The limit is a boundary against overcommitting, not a score to increase.</p>
+      </div>
+    );
+  }
 
-  const selectedUserObj = users.find(u => u.id === selectedUser);
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
+  function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
     setError('');
-
-    if (!selectedUser) {
-      setError('Please select a user to make a promise to');
-      return;
-    }
-
-    if (!description.trim()) {
-      setError('Please enter what you\'re promising');
-      return;
-    }
-
-    if (stake < 1) {
-      setError('Stake must be at least 1 trust');
-      return;
-    }
-
-    if (currentUser.trust < stake) {
-      setError('You don\'t have enough trust');
-      return;
-    }
-
+    setSuccess('');
     startTransition(async () => {
-      const result = await createPromise(selectedUser, description.trim(), stake);
-      
-      if (result.success) {
-        setSearchTerm('');
-        setSelectedUser(null);
-        setDescription('');
-        setStake(10);
-      } else {
-        setError(result.error || 'Failed to create promise');
+      const result = await createPromise({
+        promiseeUsername,
+        description,
+        successCriteria,
+        whyItMatters,
+        supportNeeded,
+        changePlan,
+        dueAt: new Date(dueAt).getTime(),
+        safetyAcknowledged,
+      });
+      if (!result.success) {
+        setError(result.error || 'Could not send this proposal');
+        return;
       }
+      setPromiseeUsername('');
+      setDescription('');
+      setSuccessCriteria('');
+      setWhyItMatters('');
+      setSupportNeeded('');
+      setChangePlan('');
+      setDueAt(defaultDueDate());
+      setSafetyAcknowledged(false);
+      setSuccess('Proposal sent. One slot is reserved until they respond.');
     });
-  };
-
-  const handleUserSelect = (userId: string, username: string) => {
-    setSelectedUser(userId);
-    setSearchTerm(username);
-    setShowResults(false);
-  };
+  }
 
   return (
-    <form onSubmit={handleSubmit} className="bg-white border border-stone-200 p-8">
-      <h2 className="text-2xl font-serif font-bold text-stone-900 mb-6">Make a Promise</h2>
-      
-      {error && (
-        <div className="mb-6 p-4 bg-red-50 border border-red-200 text-red-700 text-sm">
-          {error}
-        </div>
-      )}
-
-      <div className="space-y-6">
-        {/* User Search */}
-        <div className="relative">
-          <label className="block text-xs font-semibold text-stone-500 uppercase tracking-wide mb-2">
-            Promise to
-          </label>
-          <input
-            type="text"
-            value={searchTerm}
-            onChange={(e) => {
-              setSearchTerm(e.target.value);
-              setSelectedUser(null);
-              setShowResults(true);
-            }}
-            onFocus={() => setShowResults(true)}
-            placeholder="Search for a user..."
-            className="w-full px-4 py-3 border border-stone-200 focus:outline-none focus:border-stone-400 transition bg-stone-50"
-          />
-          
-          {showResults && searchTerm && filteredUsers.length > 0 && (
-            <div className="absolute z-10 w-full mt-1 bg-white border border-stone-200 shadow-lg max-h-48 overflow-auto">
-              {filteredUsers.map(user => (
-                <button
-                  key={user.id}
-                  type="button"
-                  onClick={() => handleUserSelect(user.id, user.username)}
-                  className="w-full px-4 py-3 text-left hover:bg-stone-50 flex justify-between items-center border-b border-stone-100 last:border-0"
-                >
-                  <span className="font-medium">@{user.username}</span>
-                  <span className="text-sm text-stone-500">{user.trust} trust</span>
-                </button>
-              ))}
-            </div>
-          )}
-
-          {showResults && searchTerm && filteredUsers.length === 0 && (
-            <div className="absolute z-10 w-full mt-1 bg-white border border-stone-200 shadow-lg p-4 text-stone-500 text-sm">
-              No users found
-            </div>
-          )}
-
-          {selectedUserObj && (
-            <p className="mt-2 text-sm text-green-700">
-              Selected: @{selectedUserObj.username}
-            </p>
-          )}
-        </div>
-
-        {/* Promise Description */}
+    <form onSubmit={handleSubmit} className="rounded-[1.75rem] border border-[#183c2e] bg-[#fbf8f1] p-5 shadow-[0_7px_0_#183c2e] sm:p-8">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div>
-          <label className="block text-xs font-semibold text-stone-500 uppercase tracking-wide mb-2">
-            I promise that...
-          </label>
-          <textarea
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            placeholder="What are you promising?"
-            rows={3}
-            className="w-full px-4 py-3 border border-stone-200 focus:outline-none focus:border-stone-400 transition bg-stone-50 resize-none font-serif text-lg"
-          />
+          <p className="text-xs font-bold uppercase tracking-[0.18em] text-[#2f6b50]">A promise starts as a proposal</p>
+          <h2 className="font-display mt-2 text-3xl font-bold text-[#183c2e]">Make one clear promise.</h2>
         </div>
-
-        {/* Stake */}
-        <div>
-          <label className="block text-xs font-semibold text-stone-500 uppercase tracking-wide mb-2">
-            Stake (trust)
-          </label>
-          <div className="flex items-center gap-3">
-            <input
-              type="range"
-              min="1"
-              max={Math.min(currentUser.trust, 50)}
-              value={stake}
-              onChange={(e) => setStake(Number(e.target.value))}
-              className="flex-1 h-1 bg-stone-200 rounded-none appearance-none cursor-pointer"
-            />
-            <input
-              type="number"
-              min="1"
-              max={currentUser.trust}
-              value={stake}
-              onChange={(e) => setStake(Math.max(1, Math.min(currentUser.trust, Number(e.target.value))))}
-              className="w-20 px-3 py-2 border border-stone-200 text-center focus:outline-none focus:border-stone-400 bg-stone-50"
-            />
-          </div>
-          <p className="mt-2 text-sm text-stone-500">
-            You will stake {stake} trust on this promise
-          </p>
-        </div>
-
-        {/* Outcome Explanation */}
-        <div className="bg-stone-50 border border-stone-200 p-4 text-sm">
-          <p className="font-medium text-stone-700 mb-2">How it works:</p>
-          <ul className="space-y-1 text-stone-600">
-            <li><strong>Promise kept:</strong> You get stake back + 50% bonus ({stake + Math.floor(stake * 0.5)} trust), they get {Math.floor(stake * 0.5)} trust</li>
-            <li><strong>Promise broken:</strong> They get your stake ({stake} trust)</li>
-          </ul>
-        </div>
-
-        {/* Submit */}
-        <button
-          type="submit"
-          disabled={isPending || currentUser.trust < stake}
-          className="w-full bg-green-100 border border-green-200 text-green-900 py-4 font-semibold uppercase tracking-wider hover:bg-green-200 transition disabled:opacity-50 disabled:cursor-not-allowed"
-        >
-          {isPending ? 'Creating...' : `Create Promise (stake ${stake} trust)`}
-        </button>
+        <span className="w-fit rounded-full bg-[#dfff76] px-3 py-2 text-xs font-bold text-[#183c2e]">{availableCapacity} of 3 slots open</span>
       </div>
+
+      {error && <div role="alert" className="mt-5 rounded-xl border border-[#e9b39f] bg-[#fff3ed] p-3 text-sm text-[#8d351d]">{error}</div>}
+      {success && <div role="status" className="mt-5 rounded-xl border border-[#a8cbb8] bg-[#edf8f1] p-3 text-sm text-[#24583f]">{success}</div>}
+
+      <div className="mt-7 grid gap-5 sm:grid-cols-2">
+        <div>
+          <label className="field-label" htmlFor={`${prefix}-person`}>Their exact handle</label>
+          <div className="relative">
+            <span className="pointer-events-none absolute left-4 top-3.5 text-[#66736b]">@</span>
+            <input id={`${prefix}-person`} className="field-input pl-9" value={promiseeUsername} onChange={event => setPromiseeUsername(event.target.value.toLowerCase().replace(/\s/g, ''))} maxLength={24} autoComplete="off" required />
+          </div>
+          <p className="field-help">For privacy, handles must match exactly.</p>
+        </div>
+        <div>
+          <label className="field-label" htmlFor={`${prefix}-due`}>Check-in due</label>
+          <input id={`${prefix}-due`} className="field-input" type="datetime-local" value={dueAt} onChange={event => setDueAt(event.target.value)} required />
+          <p className="field-help">There is a three-day grace period for access and life changes.</p>
+        </div>
+      </div>
+
+      <div className="mt-5">
+        <label className="field-label" htmlFor={`${prefix}-promise`}>I promise to…</label>
+        <input id={`${prefix}-promise`} className="field-input" value={description} onChange={event => setDescription(event.target.value)} minLength={8} maxLength={180} placeholder="Send the final portfolio draft" required />
+      </div>
+      <div className="mt-5">
+        <label className="field-label" htmlFor={`${prefix}-done`}>We will know it is done when…</label>
+        <textarea id={`${prefix}-done`} className="field-input min-h-28 resize-y" value={successCriteria} onChange={event => setSuccessCriteria(event.target.value)} minLength={10} maxLength={500} placeholder="The PDF is in your inbox and opens without missing images." required />
+        <p className="field-help">An observable definition helps both people avoid a painful argument later.</p>
+      </div>
+
+      <details className="mt-5 rounded-xl border border-[#d8d1c3] bg-white/50 p-4">
+        <summary className="cursor-pointer text-sm font-bold text-[#183c2e]">Add context and a change plan <span className="font-normal text-[#66736b]">(recommended)</span></summary>
+        <div className="mt-5 space-y-5">
+          <div>
+            <label className="field-label" htmlFor={`${prefix}-why`}>Why this matters</label>
+            <textarea id={`${prefix}-why`} className="field-input resize-y" value={whyItMatters} onChange={event => setWhyItMatters(event.target.value)} maxLength={300} rows={2} />
+          </div>
+          <div>
+            <label className="field-label" htmlFor={`${prefix}-support`}>Support that would help</label>
+            <textarea id={`${prefix}-support`} className="field-input resize-y" value={supportNeeded} onChange={event => setSupportNeeded(event.target.value)} maxLength={300} rows={2} />
+          </div>
+          <div>
+            <label className="field-label" htmlFor={`${prefix}-change`}>If circumstances change</label>
+            <textarea id={`${prefix}-change`} className="field-input resize-y" value={changePlan} onChange={event => setChangePlan(event.target.value)} maxLength={300} rows={2} placeholder="I will check in early and propose a new date instead of disappearing." />
+          </div>
+        </div>
+      </details>
+
+      <label className="mt-5 flex cursor-pointer items-start gap-3 rounded-xl bg-[#eee9df] p-4 text-sm leading-6 text-[#4f5e55]">
+        <input className="mt-1 h-4 w-4 accent-[#183c2e]" type="checkbox" checked={safetyAcknowledged} onChange={event => setSafetyAcknowledged(event.target.checked)} required />
+        <span>This is voluntary, safe to decline, and does not involve money, coercion, surveillance, or a high-stakes eligibility decision.</span>
+      </label>
+      <button className="button-primary mt-6 w-full sm:w-auto" type="submit" disabled={isPending}>{isPending ? 'Sending proposal…' : 'Propose promise · reserve 1 slot'}</button>
     </form>
   );
 }
