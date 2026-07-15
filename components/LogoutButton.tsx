@@ -1,24 +1,20 @@
 'use client';
 
 import { logout } from '@/lib/actions';
+import { useRouter } from 'next/navigation';
 import { useTransition } from 'react';
 
 export default function LogoutButton() {
   const [isPending, startTransition] = useTransition();
-
-  const handleLogout = () => {
-    startTransition(async () => {
-      await logout();
-    });
-  };
-
+  const router = useRouter();
   return (
     <button
-      onClick={handleLogout}
+      type="button"
+      className="button-quiet min-h-10 px-4"
       disabled={isPending}
-      className="text-xs uppercase tracking-wide text-stone-500 hover:text-stone-900 transition disabled:opacity-50"
+      onClick={() => startTransition(async () => { await logout(); router.push('/'); router.refresh(); })}
     >
-      {isPending ? 'Signing out...' : 'Sign out'}
+      {isPending ? 'Signing out…' : 'Sign out'}
     </button>
   );
 }

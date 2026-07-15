@@ -1,0 +1,37 @@
+name: Deployment health
+
+on:
+  deployment_status:
+
+permissions:
+  contents: read
+  deployments: read
+
+concurrency:
+  group: deployment-health-${{ github.event.deployment.id }}
+  cancel-in-progress: true
+
+jobs:
+  health-check:
+    name: Verify deployed health
+    if: >-
+      github.event.deployment_status.state == 'success' &&
+      github.event.deployment_status.environment_url != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      DEPLOYMENT_URL: ${{ github.event.deployment_status.environment_url }}
+
+    steps:
+      - name: Check deployment health endpoint
+        run: |
+          set -euo pipefail
+          health_url="${DEPLOYMENT_URL%/}/api/health"
+
+          curl --proto '=https' --tlsv1.2 \
+            --silent --show-error --fail --location --max-redirs 3 \
+            --retry 5 --retry-all-errors --retry-delay 3 \
+            --output /tmp/deployment-health.json \
+            "$health_url"
+
+          grep -Eq '"status"[[:space:]]*:[[:space:]]*"ok"' /tmp/deployment-health.json

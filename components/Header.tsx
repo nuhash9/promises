@@ -1,34 +1,34 @@
 import Link from 'next/link';
-import { getCurrentUser } from '@/lib/actions';
+import { getCurrentUser } from '@/lib/auth';
 import LogoutButton from './LogoutButton';
+
+function BrandMark() {
+  return (
+    <span aria-hidden="true" className="grid h-9 w-9 place-content-center gap-1 rounded-xl bg-[#183c2e] shadow-[0_3px_0_#0a2119]">
+      <span className="h-0.5 w-4 rounded-full bg-[#dfff76]" />
+      <span className="h-0.5 w-4 rounded-full bg-[#dfff76]" />
+      <span className="h-0.5 w-4 rounded-full bg-[#dfff76]" />
+    </span>
+  );
+}
 
 export default async function Header() {
   const user = await getCurrentUser();
-
   return (
-    <header className="bg-white/90 backdrop-blur-sm border-b border-stone-200 sticky top-0 z-50">
-      <div className="max-w-screen-md mx-auto px-6 py-4 flex justify-between items-center">
-        <Link href="/" className="text-xl font-serif font-bold text-green-900 tracking-tight">
-          Promises
+    <header className="sticky top-0 z-50 border-b border-[#d8d1c3]/90 bg-[#f4efe5]/90 backdrop-blur-xl">
+      <div className="mx-auto flex max-w-6xl items-center justify-between px-5 py-3 sm:px-6">
+        <Link href="/" className="flex items-center gap-3 rounded-lg" aria-label="Promises home">
+          <BrandMark />
+          <span className="font-display text-2xl font-bold text-[#183c2e]">Promises</span>
         </Link>
-
         {user ? (
-          <div className="flex items-center gap-6">
-            <div className="text-right">
-              <p className="text-sm text-stone-600">@{user.username}</p>
-              <p className="text-sm font-semibold text-stone-700">
-                {user.trust} trust
-              </p>
-            </div>
+          <div className="flex items-center gap-3 sm:gap-5">
+            <span className="hidden text-sm text-[#56645c] sm:inline">@{user.username}</span>
+            <Link href="/settings" className="text-sm font-semibold text-[#183c2e] underline underline-offset-4">Account</Link>
             <LogoutButton />
           </div>
         ) : (
-          <Link
-            href="/auth"
-            className="bg-green-100 border border-green-200 text-green-900 px-5 py-2 rounded-sm hover:bg-green-200 transition text-sm font-medium tracking-wide"
-          >
-            Sign in
-          </Link>
+          <Link href="/auth" className="button-primary">Sign in</Link>
         )}
       </div>
     </header>
