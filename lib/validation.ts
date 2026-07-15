@@ -18,6 +18,11 @@ const optionalText = (max: number) =>
 
 export const createPromiseSchema = z.object({
   promiseeUsername: usernameSchema,
+  inviteCode: z
+    .string()
+    .trim()
+    .min(10, 'Enter the one-time invite code they shared with you')
+    .max(48, 'That invite code is not valid'),
   description: z
     .string()
     .trim()
@@ -32,6 +37,19 @@ export const createPromiseSchema = z.object({
   supportNeeded: optionalText(300),
   changePlan: optionalText(300),
   dueAt: z.number().int().finite(),
+  creatorTimeZone: z
+    .string()
+    .trim()
+    .min(1)
+    .max(64)
+    .refine(value => {
+      try {
+        new Intl.DateTimeFormat('en-US', { timeZone: value }).format();
+        return true;
+      } catch {
+        return false;
+      }
+    }, 'Choose a valid time zone'),
   safetyAcknowledged: z.literal(true, {
     error: 'Confirm that this promise is voluntary and safe for both people',
   }),

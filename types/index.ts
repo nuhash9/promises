@@ -36,6 +36,7 @@ export interface PromiseRecord {
   changePlan: string | null;
   status: PromiseStatus;
   dueAt: number;
+  creatorTimeZone: string;
   createdAt: number;
   acceptedAt: number | null;
   submittedAt: number | null;
@@ -62,4 +63,9 @@ export interface DashboardData {
 export interface ActionResult {
   success: boolean;
   error?: string;
+}
+
+export interface InviteCodeResult extends ActionResult {
+  inviteCode?: string;
+  expiresAt?: number;
 }

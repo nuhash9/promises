@@ -4,7 +4,8 @@ import { headers } from 'next/headers';
 import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 import { createAuthenticatedSession, destroyAuthenticatedSession, getCurrentUser } from './auth';
-import { fingerprint, hashPassword, verifyPassword } from './security';
+import { fingerprint, hashPassword, secretsMatch, verifyPassword } from './security';
+import { notifyReportCreated } from './moderation';
 import {
   acceptPromiseRecord,
   blockUserRecord,
@@ -12,10 +13,14 @@ import {
   clearRateLimit,
   consumeRateLimit,
   createPromiseRecord,
+  createRelationshipInvite,
   createUser,
+  deleteAccountRecord,
   declinePromiseRecord,
+  endPromiseRecord,
   getUserAuthByUsername,
   reportPromiseRecord,
+  requestPromiseChangesRecord,
   respondToOutcomeRecord,
   saveRepairPlanRecord,
   submitOutcomeRecord,
@@ -32,15 +37,36 @@ import {
   usernameSchema,
   validateDueDate,
 } from './validation';
-import type { ActionResult } from '@/types';
+import type { ActionResult, InviteCodeResult } from '@/types';
 
 const idSchema = z.string().regex(/^[a-f0-9]{32}$/, 'Invalid promise');
 
-async function authRateKey(username: string): Promise<string> {
+async function requestClientKey(): Promise<string> {
   const requestHeaders = await headers();
-  const forwarded = requestHeaders.get('x-forwarded-for')?.split(',')[0]?.trim() || 'local';
-  const agent = requestHeaders.get('user-agent') || 'unknown';
-  return fingerprint(`${forwarded}:${agent}:${username}`);
+  const configuredHeader = process.env.TRUSTED_CLIENT_IP_HEADER?.trim().toLowerCase();
+  const trustedHeader = configuredHeader || (process.env.VERCEL ? 'x-vercel-forwarded-for' : null);
+  const trustedAddress = trustedHeader
+    ? requestHeaders.get(trustedHeader)?.split(',')[0]?.trim()
+    : null;
+  return fingerprint(`client:${trustedAddress || 'unavailable'}`);
+}
+
+async function enforceLimits(
+  limits: Array<{ key: string; max: number; windowMs: number }>,
+): Promise<boolean> {
+  for (const limit of limits) {
+    if (!(await consumeRateLimit(limit.key, limit.max, limit.windowMs))) return false;
+  }
+  return true;
+}
+
+function logServerFailure(area: string, error: unknown): void {
+  console.error(JSON.stringify({
+    level: 'error',
+    area,
+    error: error instanceof Error ? error.name : 'UnknownError',
+    occurredAt: new Date().toISOString(),
+  }));
 }
 
 export async function login(usernameInput: string, passwordInput: string): Promise<ActionResult> {
@@ -50,8 +76,14 @@ export async function login(usernameInput: string, passwordInput: string): Promi
     return { success: false, error: 'Invalid handle or password' };
   }
 
-  const rateKey = await authRateKey(usernameResult.data);
-  if (!(await consumeRateLimit(rateKey))) {
+  const accountKey = fingerprint(`login-account:${usernameResult.data.toLowerCase()}`);
+  const clientKey = await requestClientKey();
+  const limited = await enforceLimits([
+    { key: accountKey, max: 8, windowMs: 15 * 60 * 1000 },
+    { key: fingerprint(`login-${clientKey}`), max: 30, windowMs: 15 * 60 * 1000 },
+    { key: fingerprint('login-global-v1'), max: 500, windowMs: 15 * 60 * 1000 },
+  ]);
+  if (!limited) {
     return { success: false, error: 'Too many attempts. Try again in 15 minutes.' };
   }
 
@@ -61,7 +93,7 @@ export async function login(usernameInput: string, passwordInput: string): Promi
     : await verifyPassword(passwordResult.data, '00000000000000000000000000000000', '00'.repeat(64));
   if (!user || !valid) return { success: false, error: 'Invalid handle or password' };
 
-  await clearRateLimit(rateKey);
+  await clearRateLimit(accountKey);
   await createAuthenticatedSession(user.id);
   revalidatePath('/', 'layout');
   return { success: true };
@@ -71,6 +103,7 @@ export async function register(
   usernameInput: string,
   passwordInput: string,
   safetyAccepted: boolean,
+  betaAccessInput = '',
 ): Promise<ActionResult> {
   const usernameResult = usernameSchema.safeParse(usernameInput);
   if (!usernameResult.success) return { success: false, error: firstZodError(usernameResult.error) };
@@ -79,10 +112,21 @@ export async function register(
   if (!safetyAccepted) {
     return { success: false, error: 'Confirm that you are 18+ and agree to the safety rules' };
   }
-
-  const rateKey = await authRateKey('register');
-  if (!(await consumeRateLimit(rateKey, 4, 60 * 60 * 1000))) {
+  const clientKey = await requestClientKey();
+  const allowed = await enforceLimits([
+    { key: fingerprint(`register-${clientKey}`), max: 4, windowMs: 60 * 60 * 1000 },
+    { key: fingerprint('register-global-v1'), max: 100, windowMs: 60 * 60 * 1000 },
+  ]);
+  if (!allowed) {
     return { success: false, error: 'Too many signup attempts. Try again later.' };
+  }
+  const configuredBetaAccess = process.env.BETA_INVITE_CODE?.trim();
+  if (betaAccessInput.length > 128) {
+    return { success: false, error: 'That beta access code is not valid' };
+  }
+  if ((process.env.NODE_ENV === 'production' || configuredBetaAccess)
+    && !secretsMatch(betaAccessInput.trim(), configuredBetaAccess || 'not-configured')) {
+    return { success: false, error: 'That beta access code is not valid' };
   }
   if (await getUserAuthByUsername(usernameResult.data)) {
     return { success: false, error: 'That handle is unavailable' };
@@ -94,8 +138,12 @@ export async function register(
     await createAuthenticatedSession(user.id);
     revalidatePath('/', 'layout');
     return { success: true };
-  } catch {
-    return { success: false, error: 'That handle is unavailable' };
+  } catch (error) {
+    if (error instanceof Error && /unique|constraint/i.test(error.message)) {
+      return { success: false, error: 'That handle is unavailable' };
+    }
+    logServerFailure('register', error);
+    return { success: false, error: 'Signup is temporarily unavailable. Please try again.' };
   }
 }
 
@@ -106,12 +154,14 @@ export async function logout(): Promise<void> {
 
 export async function createPromise(input: {
   promiseeUsername: string;
+  inviteCode: string;
   description: string;
   successCriteria: string;
   whyItMatters: string;
   supportNeeded: string;
   changePlan: string;
   dueAt: number;
+  creatorTimeZone: string;
   safetyAcknowledged: boolean;
 }): Promise<ActionResult> {
   const user = await getCurrentUser();
@@ -127,6 +177,22 @@ export async function createPromise(input: {
   const result = await createPromiseRecord(user.id, parsed.data);
   if (result.success) revalidatePath('/');
   return result;
+}
+
+export async function generateInviteCode(): Promise<InviteCodeResult> {
+  const user = await getCurrentUser();
+  if (!user) return { success: false, error: 'Your session expired. Sign in and try again.' };
+  const rateKey = fingerprint(`invite:${user.id}`);
+  if (!(await consumeRateLimit(rateKey, 12, 24 * 60 * 60 * 1000))) {
+    return { success: false, error: 'Invite limit reached. Try again tomorrow.' };
+  }
+  try {
+    const invite = await createRelationshipInvite(user.id);
+    return { success: true, ...invite };
+  } catch (error) {
+    logServerFailure('generate-invite', error);
+    return { success: false, error: 'Could not make an invite code. Please try again.' };
+  }
 }
 
 async function parsePromiseAction(
@@ -152,6 +218,25 @@ export async function declinePromise(promiseId: string): Promise<ActionResult> {
 
 export async function cancelPromise(promiseId: string): Promise<ActionResult> {
   return parsePromiseAction(promiseId, cancelPromiseRecord);
+}
+
+export async function requestPromiseChanges(
+  promiseId: string,
+  noteInput: string,
+): Promise<ActionResult> {
+  const idResult = idSchema.safeParse(promiseId);
+  const noteResult = outcomeNoteSchema.safeParse(noteInput);
+  if (!idResult.success) return { success: false, error: 'Invalid promise' };
+  if (!noteResult.success) return { success: false, error: firstZodError(noteResult.error) };
+  const user = await getCurrentUser();
+  if (!user) return { success: false, error: 'Your session expired. Sign in and try again.' };
+  const result = await requestPromiseChangesRecord(idResult.data, user.id, noteResult.data);
+  if (result.success) revalidatePath('/');
+  return result;
+}
+
+export async function endPromise(promiseId: string): Promise<ActionResult> {
+  return parsePromiseAction(promiseId, endPromiseRecord);
 }
 
 export async function submitOutcome(
@@ -228,5 +313,35 @@ export async function reportPromise(promiseId: string, reasonInput: string): Pro
   if (!(await consumeRateLimit(rateKey, 10, 24 * 60 * 60 * 1000))) {
     return { success: false, error: 'Report limit reached. Contact support for urgent help.' };
   }
-  return reportPromiseRecord(idResult.data, user.id, reasonResult.data);
+  const stored = await reportPromiseRecord(idResult.data, user.id, reasonResult.data);
+  if (!stored.success) return stored;
+  if (stored.alreadyReported) {
+    return { success: true, error: 'You already reported this promise. The existing report remains open.' };
+  }
+  const notification = stored.reportId
+    ? await notifyReportCreated({ reportId: stored.reportId, reason: reasonResult.data })
+    : { delivered: false as const, error: 'not_configured' as const };
+  if (!notification.delivered) {
+    return {
+      success: true,
+      error: 'Report stored, but the moderator alert is delayed. For urgent support, use the Safety page contact.',
+    };
+  }
+  return { success: true };
+}
+
+
+export async function deleteMyAccount(passwordInput: string): Promise<ActionResult> {
+  const passwordResult = passwordSchema.safeParse(passwordInput);
+  if (!passwordResult.success) return { success: false, error: 'Enter your current password' };
+  const user = await getCurrentUser();
+  if (!user) return { success: false, error: 'Your session expired. Sign in and try again.' };
+  const auth = await getUserAuthByUsername(user.username);
+  if (!auth || !(await verifyPassword(passwordResult.data, auth.passwordSalt, auth.passwordHash))) {
+    return { success: false, error: 'That password is not correct' };
+  }
+  await destroyAuthenticatedSession();
+  const result = await deleteAccountRecord(user.id);
+  revalidatePath('/', 'layout');
+  return result;
 }

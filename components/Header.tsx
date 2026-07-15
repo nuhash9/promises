@@ -23,7 +23,8 @@ export default async function Header() {
         </Link>
         {user ? (
           <div className="flex items-center gap-3 sm:gap-5">
-            <span className="hidden text-sm text-[#66736b] sm:inline">@{user.username}</span>
+            <span className="hidden text-sm text-[#56645c] sm:inline">@{user.username}</span>
+            <Link href="/settings" className="text-sm font-semibold text-[#183c2e] underline underline-offset-4">Account</Link>
             <LogoutButton />
           </div>
         ) : (

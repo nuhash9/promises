@@ -36,14 +36,16 @@ This preserves the useful part of a stake—opportunity cost—without creating 
 
 ## Core protocol
 
-1. The promiser proposes a description, due date, observable definition of done, and optional context/change plan.
+1. The recipient generates a one-time relationship code and shares it privately with a person they already know. That person proposes a description, due date with explicit time zone, observable definition of done, and optional context/change plan.
 2. The proposal reserves one of the promiser’s three slots.
-3. The recipient accepts or declines. Acceptance requires a free slot and activates the agreement for both people.
+3. The recipient accepts, declines, or requests changes. A change request closes the draft and releases capacity; a revised agreement needs a fresh code. Acceptance requires a free slot and activates the agreement for both people.
 4. The promiser checks in first using one of five honest outcomes and adds context.
 5. The recipient records whether their perspective aligns and adds their own context.
 6. Only “completed as agreed” plus aligned perspectives resolves as kept.
-7. Every other combination opens a private repair step. The promiser records a concrete repair, apology, replacement, or closure.
-8. Stale proposals expire. Active promises have a 72-hour grace period. Unanswered outcome check-ins close without a shared resolution after seven days.
+7. Every other combination records that the views differ. Either participant may offer an optional repair, replacement, new conversation, or closure.
+8. Stale proposals expire. Active promises close neutrally after a 72-hour post-deadline grace period. Unanswered outcome check-ins close without a shared resolution after seven days. Every automatic-close deadline is shown on the record.
+
+Either participant may close an active or unresolved promise immediately without assigning blame. Blocking also closes every shared open promise and prevents new proposals in either direction.
 
 Neither participant can unilaterally create a public verdict, and no outcome transfers value.
 
@@ -51,15 +53,16 @@ Neither participant can unilaterally create a public verdict, and no outcome tra
 
 | Failure mode | Design response | Remaining risk |
 | --- | --- | --- |
-| Sybil accounts and collusion | No minting, transfers, public scores, or capacity growth | People can still create throwaway accounts to contact others; rate limits and exact handles reduce reach |
+| Sybil accounts and collusion | No minting, transfers, public scores, or capacity growth; signup is controlled-beta gated | Throwaway accounts remain possible if an access code leaks |
+| Handle squatting, typos, and unsolicited proposals | A proposal requires an exact handle and a recipient-generated one-time code | Codes can still be forwarded; users are told to share them privately |
 | Recipient holds a promise hostage | Seven-day response window releases the slot without assigning blame | A meaningful conversation may still happen outside the app |
-| Promiser disappears after accepting | 72-hour post-deadline grace transitions to repair and releases capacity | Notifications are not yet implemented |
-| Coercive or inappropriate promises | Explicit safety acknowledgement, adult-only rule, decline, block, and report controls | A public launch requires active moderation and policy enforcement |
+| Promiser disappears after accepting | Either person can close immediately; the 72-hour post-deadline grace records no check-in and releases capacity | Notifications are not yet implemented |
+| Coercive or inappropriate promises | Explicit safety acknowledgement, adult-only rule, change request, immediate neutral exit, block-and-close, and durably stored report with operator alert | A broader launch requires validated moderation coverage and policy enforcement |
 | Ambiguous success criteria | Required observable definition of done | Users can still write weak criteria; onboarding should be tested |
 | Shame and conflict escalation | Private records, neutral outcome language, dual perspectives, repair-first flow | Any formalized promise can add emotional weight; qualitative research is required |
 | Overcommitment | Three shared slots across promises made and accepted | Three is a hypothesis and should be tested, not gamified |
 | Public reputation laundering | No public profiles, percentages, balances, or leaderboards | Users may still screenshot private history; product copy must avoid certification language |
-| High-stakes misuse | Terms prohibit money, surveillance, health treatment, employment, housing, and eligibility decisions | Policy alone cannot prevent all misuse; reports need operational follow-through |
+| High-stakes misuse | Terms prohibit money, surveillance, health treatment, employment, housing, and eligibility decisions; controlled-beta access and moderation health gate launch | Policy and access control cannot prevent all misuse; beta research must measure coercion and misuse directly |
 
 ## Launch metrics
 
@@ -67,18 +70,19 @@ Do not optimize for promises created or daily engagement. Those metrics would re
 
 Prefer:
 
-- percentage of proposals accepted without revision pressure;
+- recipients’ reported freedom to decline or request changes;
 - percentage with a concrete definition of done;
 - time from due date to honest self-check-in;
-- percentage of differing perspectives that receive a repair plan;
 - participant-reported clarity, fairness, and relationship safety;
 - blocks and reports per active pair;
 - stale proposal and no-shared-resolution rates; and
 - voluntary return after a completed or repaired promise.
 
+Do not optimize acceptance, “kept” outcomes, next-step creation, streaks, or time in app. Each can turn healthy refusal or honest closure into an apparent product failure. During the controlled beta, review qualitative safety interviews alongside aggregate operational metrics before changing the three-slot hypothesis.
+
 ## Monetization guardrails
 
-Monetization is intentionally deferred. A future paid product could offer private team or community administration, longer personal reflection history, or export tools. It must never:
+Monetization is intentionally deferred. Account access, safety controls, deletion, and export are baseline rights and must remain free. A future paid product could offer optional private reminder channels, reusable agreement templates, or carefully scoped community administration. It must never:
 
 - sell capacity;
 - take a cut from a miss;
@@ -88,3 +92,17 @@ Monetization is intentionally deferred. A future paid product could offer privat
 - turn private history into employment, credit, insurance, housing, medical, or other eligibility signals.
 
 The business should earn when people find the practice useful—not when they fail.
+
+## Controlled-beta learning plan
+
+Start with 15–30 adult pairs who already know one another. Interview both participants separately after their first proposal and first resolution, including different perspectives and neutral closes. Do not optimize acquisition, daily use, or total promises created.
+
+Test these questions before changing the economy:
+
+- Do three slots feel like useful permission to say “not yet,” or like an artificial scarcity game?
+- Does recipient-created contact consent prevent surprise pressure without making ordinary proposals too cumbersome?
+- Do the five self-report outcomes make honesty easier, or create loophole-seeking and semantic arguments?
+- Does “different views” invite a useful conversation, or merely defer judgment outside the product?
+- Do optional next steps feel supportive, or like a disguised obligation to reconcile?
+
+Pause invitations and investigate any serious coercion, stalking, retaliation, or eligibility misuse. Revisit the slot count or release rules if more than one quarter of interviewed pairs say they closed a meaningful promise mainly to recover capacity. Revisit language and consent if more than one in ten participants reports feeling pressured to accept, align, or offer a repair. These are early warning thresholds for a small qualitative beta, not claims of statistical certainty.

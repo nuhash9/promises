@@ -30,3 +30,22 @@ export function createId() {
 export function fingerprint(value: string) {
   return createHash('sha256').update(value).digest('hex');
 }
+
+export function secretsMatch(candidate: string, expected: string) {
+  const candidateHash = Buffer.from(fingerprint(candidate));
+  const expectedHash = Buffer.from(fingerprint(expected));
+  return timingSafeEqual(candidateHash, expectedHash);
+}
+
+export function createInviteCode() {
+  const body = randomBytes(16).toString('hex').toUpperCase();
+  return `P-${body.match(/.{1,8}/g)!.join('-')}`;
+}
+
+export function normalizeInviteCode(value: string) {
+  return value.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+export function hashInviteCode(value: string) {
+  return fingerprint(normalizeInviteCode(value));
+}

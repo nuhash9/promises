@@ -1,0 +1,11 @@
+.git
+.github
+.next
+node_modules
+data
+.env*
+npm-debug.log*
+coverage
+*.db
+*.db-shm
+*.db-wal

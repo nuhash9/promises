@@ -20,7 +20,7 @@ export default async function AuthPage({
           <h1 className="font-display max-w-xl text-5xl font-bold leading-[0.98] text-[#183c2e] sm:text-6xl">
             Clear agreements, without the public score.
           </h1>
-          <p className="mt-6 max-w-xl text-lg leading-8 text-[#66736b]">
+          <p className="mt-6 max-w-xl text-lg leading-8 text-[#56645c]">
             Each person gets three commitment slots. Nothing is bought, transferred, or used as a verdict on character.
           </p>
         </section>

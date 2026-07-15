@@ -1,6 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createClient, type Client } from '@libsql/client/node';
+import { getProductionConfigurationError } from './config';
 
 declare global {
   var __promisesDb: Client | undefined;
@@ -8,7 +9,10 @@ declare global {
 }
 
 function getDatabaseUrl(): string {
-  return process.env.TURSO_DATABASE_URL?.trim() || 'file:./data/promises.db';
+  const configured = process.env.TURSO_DATABASE_URL?.trim();
+  const configurationError = getProductionConfigurationError();
+  if (configurationError) throw new Error(`PRODUCTION_CONFIGURATION_INVALID: ${configurationError}`);
+  return configured || 'file:./data/promises.db';
 }
 
 function ensureLocalDirectory(url: string): void {
@@ -25,6 +29,22 @@ function createDatabaseClient(): Client {
   });
 }
 
+async function addColumnIfMissing(
+  client: Client,
+  table: 'users' | 'promises' | 'reports',
+  column: string,
+  statement: string,
+): Promise<void> {
+  const columns = await client.execute(`PRAGMA table_info(${table})`);
+  if (columns.rows.some(row => String(row.name) === column)) return;
+  try {
+    await client.execute(statement);
+  } catch (error) {
+    if (error instanceof Error && /duplicate column/i.test(error.message)) return;
+    throw error;
+  }
+}
+
 async function migrate(client: Client): Promise<void> {
   await client.batch(
     [
@@ -34,7 +54,8 @@ async function migrate(client: Client): Promise<void> {
         password_hash TEXT NOT NULL,
         password_salt TEXT NOT NULL,
         created_at INTEGER NOT NULL,
-        accepted_safety_at INTEGER NOT NULL
+        accepted_safety_at INTEGER NOT NULL,
+        status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'suspended'))
       )`,
       `CREATE TABLE IF NOT EXISTS sessions (
         token_hash TEXT PRIMARY KEY,
@@ -57,6 +78,7 @@ async function migrate(client: Client): Promise<void> {
           'expired', 'no_shared_resolution'
         )),
         due_at INTEGER NOT NULL,
+        creator_time_zone TEXT NOT NULL DEFAULT 'UTC',
         created_at INTEGER NOT NULL,
         accepted_at INTEGER,
         submitted_at INTEGER,
@@ -87,6 +109,14 @@ async function migrate(client: Client): Promise<void> {
         PRIMARY KEY (blocker_id, blocked_id),
         CHECK (blocker_id <> blocked_id)
       )`,
+      `CREATE TABLE IF NOT EXISTS relationship_invites (
+        id TEXT PRIMARY KEY,
+        recipient_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        code_hash TEXT NOT NULL UNIQUE,
+        expires_at INTEGER NOT NULL,
+        used_at INTEGER,
+        created_at INTEGER NOT NULL
+      )`,
       `CREATE TABLE IF NOT EXISTS reports (
         id TEXT PRIMARY KEY,
         reporter_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -94,7 +124,9 @@ async function migrate(client: Client): Promise<void> {
         promise_id TEXT REFERENCES promises(id) ON DELETE SET NULL,
         reason TEXT NOT NULL,
         created_at INTEGER NOT NULL,
-        status TEXT NOT NULL DEFAULT 'open'
+        status TEXT NOT NULL DEFAULT 'open',
+        reviewed_at INTEGER,
+        review_note TEXT
       )`,
       `CREATE TABLE IF NOT EXISTS auth_rate_limits (
         rate_key TEXT PRIMARY KEY,
@@ -108,9 +140,30 @@ async function migrate(client: Client): Promise<void> {
       'CREATE INDEX IF NOT EXISTS promises_status_due_idx ON promises(status, due_at)',
       'CREATE INDEX IF NOT EXISTS promise_events_promise_idx ON promise_events(promise_id, created_at)',
       'CREATE INDEX IF NOT EXISTS reports_status_idx ON reports(status, created_at)',
+      `DELETE FROM reports WHERE rowid NOT IN (
+        SELECT MIN(rowid) FROM reports GROUP BY reporter_id, promise_id
+      )`,
+      'CREATE UNIQUE INDEX IF NOT EXISTS reports_reporter_promise_idx ON reports(reporter_id, promise_id)',
+      'CREATE INDEX IF NOT EXISTS rate_limits_window_idx ON auth_rate_limits(window_started_at)',
+      'CREATE INDEX IF NOT EXISTS relationship_invites_recipient_idx ON relationship_invites(recipient_id, expires_at)',
     ],
     'write',
   );
+
+  await addColumnIfMissing(
+    client,
+    'users',
+    'status',
+    "ALTER TABLE users ADD COLUMN status TEXT NOT NULL DEFAULT 'active'",
+  );
+  await addColumnIfMissing(
+    client,
+    'promises',
+    'creator_time_zone',
+    "ALTER TABLE promises ADD COLUMN creator_time_zone TEXT NOT NULL DEFAULT 'UTC'",
+  );
+  await addColumnIfMissing(client, 'reports', 'reviewed_at', 'ALTER TABLE reports ADD COLUMN reviewed_at INTEGER');
+  await addColumnIfMissing(client, 'reports', 'review_note', 'ALTER TABLE reports ADD COLUMN review_note TEXT');
 }
 
 export async function db(): Promise<Client> {

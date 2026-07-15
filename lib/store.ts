@@ -7,7 +7,7 @@ import {
   OUTCOME_RESPONSE_TTL_MS,
   getOutcomeStatus,
 } from './domain';
-import { createId } from './security';
+import { createId, createInviteCode, hashInviteCode } from './security';
 import type {
   DashboardData,
   PromiseStatus,
@@ -25,6 +25,8 @@ type NewPromise = {
   supportNeeded: string | null;
   changePlan: string | null;
   dueAt: number;
+  creatorTimeZone: string;
+  inviteCode: string;
 };
 
 type StoreResult = { success: true } | { success: false; error: string };
@@ -65,6 +67,7 @@ function mapPromise(row: Row): PromiseWithPeople {
     changePlan: nullableText(row.change_plan),
     status: text(row.status) as PromiseStatus,
     dueAt: number(row.due_at),
+    creatorTimeZone: text(row.creator_time_zone || 'UTC'),
     createdAt: number(row.created_at),
     acceptedAt: nullableNumber(row.accepted_at),
     submittedAt: nullableNumber(row.submitted_at),
@@ -84,12 +87,11 @@ async function addEvent(
   promiseId: string,
   actorId: string | null,
   eventType: string,
-  note: string | null = null,
 ): Promise<void> {
   await tx.execute({
     sql: `INSERT INTO promise_events (id, promise_id, actor_id, event_type, note, created_at)
       VALUES (?, ?, ?, ?, ?, ?)`,
-    args: [createId(), promiseId, actorId, eventType, note, Date.now()],
+    args: [createId(), promiseId, actorId, eventType, null, Date.now()],
   });
 }
 
@@ -121,6 +123,32 @@ async function withWriteTransaction<T>(work: (tx: Transaction) => Promise<T>): P
 
 export async function applyTimeTransitions(now = Date.now()): Promise<void> {
   await withWriteTransaction(async tx => {
+    const retentionCutoff = now - 365 * 24 * 60 * 60 * 1000;
+    const rateLimitCutoff = now - 2 * 24 * 60 * 60 * 1000;
+    await tx.execute({ sql: 'DELETE FROM sessions WHERE expires_at <= ?', args: [now] });
+    await tx.execute({
+      sql: 'DELETE FROM relationship_invites WHERE expires_at <= ? OR used_at IS NOT NULL',
+      args: [now],
+    });
+    await tx.execute({
+      sql: 'DELETE FROM auth_rate_limits WHERE window_started_at <= ?',
+      args: [rateLimitCutoff],
+    });
+    await tx.execute({
+      sql: 'DELETE FROM promise_events WHERE created_at <= ?',
+      args: [retentionCutoff],
+    });
+    await tx.execute({
+      sql: `DELETE FROM promises
+        WHERE resolved_at IS NOT NULL AND resolved_at <= ?`,
+      args: [retentionCutoff],
+    });
+    await tx.execute({
+      sql: `DELETE FROM reports
+        WHERE status IN ('resolved_actioned', 'resolved_no_action') AND created_at <= ?`,
+      args: [now - 730 * 24 * 60 * 60 * 1000],
+    });
+
     const eligible = await tx.execute({
       sql: `SELECT id, status
         FROM promises
@@ -144,11 +172,11 @@ export async function applyTimeTransitions(now = Date.now()): Promise<void> {
       } else if (status === 'active') {
         const changed = await tx.execute({
           sql: `UPDATE promises
-            SET status = 'needs_repair', resolved_at = ?, recipient_note = ?
+            SET status = 'no_shared_resolution', resolved_at = ?
             WHERE id = ? AND status = 'active'`,
-          args: [now, 'No check-in was recorded before the grace period ended.', id],
+          args: [now, id],
         });
-        if (changed.rowsAffected) await addEvent(tx, id, null, 'grace_period_ended');
+        if (changed.rowsAffected) await addEvent(tx, id, null, 'check_in_window_ended');
       } else {
         const changed = await tx.execute({
           sql: `UPDATE promises SET status = 'no_shared_resolution', resolved_at = ?
@@ -164,7 +192,7 @@ export async function applyTimeTransitions(now = Date.now()): Promise<void> {
 export async function getUserById(id: string): Promise<User | null> {
   const client = await db();
   const result = await client.execute({
-    sql: 'SELECT id, username, created_at FROM users WHERE id = ? LIMIT 1',
+    sql: "SELECT id, username, created_at FROM users WHERE id = ? AND status = 'active' LIMIT 1",
     args: [id],
   });
   return result.rows[0] ? mapUser(result.rows[0]) : null;
@@ -179,7 +207,7 @@ export async function getUserAuthByUsername(username: string): Promise<{
   const client = await db();
   const result = await client.execute({
     sql: `SELECT id, username, password_hash, password_salt
-      FROM users WHERE username = ? COLLATE NOCASE LIMIT 1`,
+      FROM users WHERE username = ? COLLATE NOCASE AND status = 'active' LIMIT 1`,
     args: [username],
   });
   const row = result.rows[0];
@@ -240,7 +268,7 @@ export async function getUserBySession(tokenHash: string): Promise<User | null> 
     sql: `SELECT u.id, u.username, u.created_at
       FROM sessions s
       JOIN users u ON u.id = s.user_id
-      WHERE s.token_hash = ? AND s.expires_at > ?
+      WHERE s.token_hash = ? AND s.expires_at > ? AND u.status = 'active'
       LIMIT 1`,
     args: [tokenHash, Date.now()],
   });
@@ -254,6 +282,10 @@ export async function consumeRateLimit(
 ): Promise<boolean> {
   return withWriteTransaction(async tx => {
     const now = Date.now();
+    await tx.execute({
+      sql: 'DELETE FROM auth_rate_limits WHERE window_started_at <= ?',
+      args: [now - 2 * 24 * 60 * 60 * 1000],
+    });
     const result = await tx.execute({
       sql: 'SELECT attempts, window_started_at FROM auth_rate_limits WHERE rate_key = ?',
       args: [rateKey],
@@ -281,6 +313,27 @@ export async function consumeRateLimit(
 export async function clearRateLimit(rateKey: string): Promise<void> {
   const client = await db();
   await client.execute({ sql: 'DELETE FROM auth_rate_limits WHERE rate_key = ?', args: [rateKey] });
+}
+
+export async function createRelationshipInvite(userId: string): Promise<{
+  inviteCode: string;
+  expiresAt: number;
+}> {
+  const inviteCode = createInviteCode();
+  const expiresAt = Date.now() + INVITE_TTL_MS;
+  await withWriteTransaction(async tx => {
+    await tx.execute({
+      sql: 'DELETE FROM relationship_invites WHERE recipient_id = ? AND (expires_at <= ? OR used_at IS NOT NULL)',
+      args: [userId, Date.now()],
+    });
+    await tx.execute({
+      sql: `INSERT INTO relationship_invites
+        (id, recipient_id, code_hash, expires_at, used_at, created_at)
+        VALUES (?, ?, ?, ?, NULL, ?)`,
+      args: [createId(), userId, hashInviteCode(inviteCode), expiresAt, Date.now()],
+    });
+  });
+  return { inviteCode, expiresAt };
 }
 
 export async function getDashboard(userId: string): Promise<DashboardData | null> {
@@ -323,11 +376,22 @@ export async function createPromiseRecord(userId: string, input: NewPromise): Pr
   await applyTimeTransitions();
   return withWriteTransaction(async tx => {
     const recipientResult = await tx.execute({
-      sql: 'SELECT id FROM users WHERE username = ? COLLATE NOCASE LIMIT 1',
-      args: [input.promiseeUsername],
+      sql: `SELECT u.id, i.id AS invite_id
+        FROM users u
+        JOIN relationship_invites i ON i.recipient_id = u.id
+        WHERE u.username = ? COLLATE NOCASE
+          AND u.status = 'active'
+          AND i.code_hash = ?
+          AND i.used_at IS NULL
+          AND i.expires_at > ?
+        LIMIT 1`,
+      args: [input.promiseeUsername, hashInviteCode(input.inviteCode), Date.now()],
     });
     const recipientId = recipientResult.rows[0] ? text(recipientResult.rows[0].id) : null;
-    if (!recipientId) return { success: false, error: 'No account has that exact handle yet' };
+    const inviteId = recipientResult.rows[0] ? text(recipientResult.rows[0].invite_id) : null;
+    if (!recipientId || !inviteId) {
+      return { success: false, error: 'That handle and one-time invite code do not match' };
+    }
     if (recipientId === userId) return { success: false, error: 'Choose someone other than yourself' };
 
     const blocked = await tx.execute({
@@ -342,6 +406,15 @@ export async function createPromiseRecord(userId: string, input: NewPromise): Pr
       return { success: false, error: 'All three promise slots are in use' };
     }
 
+    const recipientInbox = await tx.execute({
+      sql: `SELECT COUNT(*) AS pending FROM promises
+        WHERE promisee_id = ? AND status = 'proposed'`,
+      args: [recipientId],
+    });
+    if (number(recipientInbox.rows[0]?.pending || 0) >= 12) {
+      return { success: false, error: 'This person is not accepting more proposals right now' };
+    }
+
     const existingInvite = await tx.execute({
       sql: `SELECT 1 FROM promises
         WHERE promiser_id = ? AND promisee_id = ? AND status = 'proposed' LIMIT 1`,
@@ -353,11 +426,19 @@ export async function createPromiseRecord(userId: string, input: NewPromise): Pr
 
     const id = createId();
     const now = Date.now();
+    const claimed = await tx.execute({
+      sql: `UPDATE relationship_invites SET used_at = ?
+        WHERE id = ? AND used_at IS NULL AND expires_at > ?`,
+      args: [now, inviteId, now],
+    });
+    if (!claimed.rowsAffected) {
+      return { success: false, error: 'That one-time invite code has already been used' };
+    }
     await tx.execute({
       sql: `INSERT INTO promises (
           id, promiser_id, promisee_id, description, success_criteria,
-          why_it_matters, support_needed, change_plan, status, due_at, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'proposed', ?, ?)`,
+          why_it_matters, support_needed, change_plan, status, due_at, creator_time_zone, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'proposed', ?, ?, ?)`,
       args: [
         id,
         userId,
@@ -368,6 +449,7 @@ export async function createPromiseRecord(userId: string, input: NewPromise): Pr
         input.supportNeeded,
         input.changePlan,
         input.dueAt,
+        input.creatorTimeZone,
         now,
       ],
     });
@@ -427,6 +509,23 @@ export async function cancelPromiseRecord(promiseId: string, userId: string): Pr
   return closeProposal(promiseId, userId, 'promiser', 'cancelled');
 }
 
+export async function requestPromiseChangesRecord(
+  promiseId: string,
+  userId: string,
+  note: string,
+): Promise<StoreResult> {
+  return withWriteTransaction(async tx => {
+    const changed = await tx.execute({
+      sql: `UPDATE promises SET status = 'declined', recipient_note = ?, resolved_at = ?
+        WHERE id = ? AND promisee_id = ? AND status = 'proposed'`,
+      args: [note, Date.now(), promiseId, userId],
+    });
+    if (!changed.rowsAffected) return { success: false, error: 'This proposal has already changed' };
+    await addEvent(tx, promiseId, userId, 'changes_requested');
+    return { success: true };
+  });
+}
+
 export async function submitOutcomeRecord(
   promiseId: string,
   userId: string,
@@ -442,7 +541,7 @@ export async function submitOutcomeRecord(
       args: [Date.now(), outcome, note, promiseId, userId],
     });
     if (!changed.rowsAffected) return { success: false, error: 'This promise is not ready for a check-in' };
-    await addEvent(tx, promiseId, userId, 'outcome_submitted', outcome);
+    await addEvent(tx, promiseId, userId, 'outcome_submitted');
     return { success: true };
   });
 }
@@ -471,7 +570,7 @@ export async function respondToOutcomeRecord(
       args: [status, perspective, note, Date.now(), promiseId, userId],
     });
     if (!changed.rowsAffected) return { success: false, error: 'This check-in has already changed' };
-    await addEvent(tx, promiseId, userId, status === 'kept' ? 'confirmed_kept' : 'repair_requested', note);
+    await addEvent(tx, promiseId, userId, status === 'kept' ? 'confirmed_kept' : 'perspectives_differ');
     return { success: true };
   });
 }
@@ -484,31 +583,62 @@ export async function saveRepairPlanRecord(
   return withWriteTransaction(async tx => {
     const changed = await tx.execute({
       sql: `UPDATE promises SET status = 'repaired', repair_plan = ?, resolved_at = ?
-        WHERE id = ? AND promiser_id = ? AND status = 'needs_repair'`,
-      args: [plan, Date.now(), promiseId, userId],
+        WHERE id = ? AND (promiser_id = ? OR promisee_id = ?) AND status = 'needs_repair'`,
+      args: [plan, Date.now(), promiseId, userId, userId],
     });
     if (!changed.rowsAffected) return { success: false, error: 'This repair step is no longer available' };
-    await addEvent(tx, promiseId, userId, 'repair_plan_shared', plan);
+    await addEvent(tx, promiseId, userId, 'next_step_shared');
+    return { success: true };
+  });
+}
+
+export async function endPromiseRecord(promiseId: string, userId: string): Promise<StoreResult> {
+  return withWriteTransaction(async tx => {
+    const changed = await tx.execute({
+      sql: `UPDATE promises SET status = 'no_shared_resolution', resolved_at = ?
+        WHERE id = ? AND (promiser_id = ? OR promisee_id = ?)
+          AND status IN ('active', 'awaiting_confirmation', 'needs_repair')`,
+      args: [Date.now(), promiseId, userId, userId],
+    });
+    if (!changed.rowsAffected) return { success: false, error: 'This shared promise is already closed' };
+    await addEvent(tx, promiseId, userId, 'ended_by_participant');
     return { success: true };
   });
 }
 
 export async function blockUserRecord(userId: string, blockedId: string): Promise<StoreResult> {
   if (userId === blockedId) return { success: false, error: 'You cannot block yourself' };
-  const client = await db();
-  await client.execute({
-    sql: `INSERT INTO blocks (blocker_id, blocked_id, created_at)
-      VALUES (?, ?, ?) ON CONFLICT(blocker_id, blocked_id) DO NOTHING`,
-    args: [userId, blockedId, Date.now()],
+  return withWriteTransaction(async tx => {
+    const now = Date.now();
+    await tx.execute({
+      sql: `INSERT INTO blocks (blocker_id, blocked_id, created_at)
+        VALUES (?, ?, ?) ON CONFLICT(blocker_id, blocked_id) DO NOTHING`,
+      args: [userId, blockedId, now],
+    });
+    const open = await tx.execute({
+      sql: `SELECT id FROM promises
+        WHERE ((promiser_id = ? AND promisee_id = ?) OR (promiser_id = ? AND promisee_id = ?))
+          AND status IN ('proposed', 'active', 'awaiting_confirmation', 'needs_repair')`,
+      args: [userId, blockedId, blockedId, userId],
+    });
+    for (const row of open.rows) {
+      const promiseId = text(row.id);
+      const changed = await tx.execute({
+        sql: `UPDATE promises SET status = 'no_shared_resolution', resolved_at = ?
+          WHERE id = ? AND status IN ('proposed', 'active', 'awaiting_confirmation', 'needs_repair')`,
+        args: [now, promiseId],
+      });
+      if (changed.rowsAffected) await addEvent(tx, promiseId, userId, 'closed_on_block');
+    }
+    return { success: true };
   });
-  return { success: true };
 }
 
 export async function reportPromiseRecord(
   promiseId: string,
   userId: string,
   reason: string,
-): Promise<StoreResult> {
+): Promise<StoreResult & { reportId?: string; alreadyReported?: boolean }> {
   const client = await db();
   const result = await client.execute({
     sql: `SELECT promiser_id, promisee_id FROM promises
@@ -518,11 +648,63 @@ export async function reportPromiseRecord(
   const row = result.rows[0];
   if (!row) return { success: false, error: 'Promise not found' };
   const reportedUserId = text(row.promiser_id) === userId ? text(row.promisee_id) : text(row.promiser_id);
-  await client.execute({
+  const reportId = createId();
+  const inserted = await client.execute({
     sql: `INSERT INTO reports
       (id, reporter_id, reported_user_id, promise_id, reason, created_at, status)
-      VALUES (?, ?, ?, ?, ?, ?, 'open')`,
-    args: [createId(), userId, reportedUserId, promiseId, reason, Date.now()],
+      VALUES (?, ?, ?, ?, ?, ?, 'open')
+      ON CONFLICT(reporter_id, promise_id) DO NOTHING`,
+    args: [reportId, userId, reportedUserId, promiseId, reason, Date.now()],
   });
-  return { success: true };
+  return { success: true, reportId, alreadyReported: inserted.rowsAffected === 0 };
+}
+
+export async function getAccountExport(userId: string) {
+  const client = await db();
+  const [user, promises, events, blocks, reports] = await Promise.all([
+    client.execute({
+      sql: 'SELECT id, username, created_at, accepted_safety_at, status FROM users WHERE id = ?',
+      args: [userId],
+    }),
+    client.execute({
+      sql: `SELECT id, promiser_id, promisee_id, description, success_criteria,
+        why_it_matters, support_needed, change_plan, status, due_at, creator_time_zone,
+        created_at, accepted_at, submitted_at, resolved_at, self_outcome, self_note,
+        recipient_perspective, recipient_note, repair_plan
+        FROM promises WHERE promiser_id = ? OR promisee_id = ? ORDER BY created_at DESC`,
+      args: [userId, userId],
+    }),
+    client.execute({
+      sql: `SELECT e.id, e.promise_id, e.actor_id, e.event_type, e.created_at
+        FROM promise_events e JOIN promises p ON p.id = e.promise_id
+        WHERE p.promiser_id = ? OR p.promisee_id = ? ORDER BY e.created_at`,
+      args: [userId, userId],
+    }),
+    client.execute({
+      sql: 'SELECT blocked_id, created_at FROM blocks WHERE blocker_id = ?',
+      args: [userId],
+    }),
+    client.execute({
+      sql: `SELECT id, reporter_id, reported_user_id, promise_id, reason, created_at, status
+        FROM reports WHERE reporter_id = ? ORDER BY created_at DESC`,
+      args: [userId],
+    }),
+  ]);
+  return {
+    exportedAt: new Date().toISOString(),
+    retention: 'Resolved promise records are retained for up to 365 days.',
+    account: user.rows[0] || null,
+    promises: promises.rows,
+    events: events.rows,
+    blocks: blocks.rows,
+    reportsSubmitted: reports.rows,
+  };
+}
+
+export async function deleteAccountRecord(userId: string): Promise<StoreResult> {
+  const client = await db();
+  const deleted = await client.execute({ sql: 'DELETE FROM users WHERE id = ?', args: [userId] });
+  return deleted.rowsAffected
+    ? { success: true }
+    : { success: false, error: 'Account not found' };
 }

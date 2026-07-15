@@ -34,9 +34,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <Header />
         <main id="main-content">{children}</main>
         <footer className="border-t border-[#d8d1c3] px-6 py-10">
-          <div className="mx-auto flex max-w-6xl flex-col gap-4 text-sm text-[#66736b] sm:flex-row sm:items-center sm:justify-between">
+          <div className="mx-auto flex max-w-6xl flex-col gap-4 text-sm text-[#56645c] sm:flex-row sm:items-center sm:justify-between">
             <p>Private by default. No public scores. No transferable stakes.</p>
-            <div className="flex items-center gap-5 font-semibold text-[#183c2e]"><span>Clarity · consent · repair</span><Link className="underline underline-offset-4" href="/safety">Safety</Link></div>
+            <div className="flex items-center gap-5 font-semibold text-[#183c2e]"><span>Clarity · consent · repair</span><Link className="underline underline-offset-4" href="/privacy">Privacy</Link><Link className="underline underline-offset-4" href="/safety">Safety</Link></div>
           </div>
         </footer>
       </body>

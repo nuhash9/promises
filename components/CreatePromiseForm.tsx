@@ -11,6 +11,7 @@ function defaultDueDate(): string {
 
 export default function CreatePromiseForm({ availableCapacity }: { availableCapacity: number }) {
   const [promiseeUsername, setPromiseeUsername] = useState('');
+  const [inviteCode, setInviteCode] = useState('');
   const [description, setDescription] = useState('');
   const [successCriteria, setSuccessCriteria] = useState('');
   const [whyItMatters, setWhyItMatters] = useState('');
@@ -22,13 +23,14 @@ export default function CreatePromiseForm({ availableCapacity }: { availableCapa
   const [success, setSuccess] = useState('');
   const [isPending, startTransition] = useTransition();
   const prefix = useId();
+  const creatorTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 
   if (availableCapacity <= 0) {
     return (
       <div className="rounded-[1.5rem] border border-[#d8d1c3] bg-[#fbf8f1] p-6 sm:p-8">
         <p className="text-xs font-bold uppercase tracking-[0.18em] text-[#2f6b50]">All three slots are in use</p>
         <h2 className="font-display mt-2 text-3xl font-bold text-[#183c2e]">Let something close before adding more.</h2>
-        <p className="mt-3 max-w-2xl leading-7 text-[#66736b]">The limit is a boundary against overcommitting, not a score to increase.</p>
+        <p className="mt-3 max-w-2xl leading-7 text-[#56645c]">The limit is a boundary against overcommitting, not a score to increase.</p>
       </div>
     );
   }
@@ -38,29 +40,36 @@ export default function CreatePromiseForm({ availableCapacity }: { availableCapa
     setError('');
     setSuccess('');
     startTransition(async () => {
-      const result = await createPromise({
-        promiseeUsername,
-        description,
-        successCriteria,
-        whyItMatters,
-        supportNeeded,
-        changePlan,
-        dueAt: new Date(dueAt).getTime(),
-        safetyAcknowledged,
-      });
-      if (!result.success) {
-        setError(result.error || 'Could not send this proposal');
-        return;
+      try {
+        const result = await createPromise({
+          promiseeUsername,
+          inviteCode,
+          description,
+          successCriteria,
+          whyItMatters,
+          supportNeeded,
+          changePlan,
+          dueAt: new Date(dueAt).getTime(),
+          creatorTimeZone,
+          safetyAcknowledged,
+        });
+        if (!result.success) {
+          setError(result.error || 'Could not send this proposal');
+          return;
+        }
+        setPromiseeUsername('');
+        setInviteCode('');
+        setDescription('');
+        setSuccessCriteria('');
+        setWhyItMatters('');
+        setSupportNeeded('');
+        setChangePlan('');
+        setDueAt(defaultDueDate());
+        setSafetyAcknowledged(false);
+        setSuccess('Proposal sent. One slot is reserved until they respond or you withdraw it.');
+      } catch {
+        setError('Could not reach Promises. Check your connection and try again.');
       }
-      setPromiseeUsername('');
-      setDescription('');
-      setSuccessCriteria('');
-      setWhyItMatters('');
-      setSupportNeeded('');
-      setChangePlan('');
-      setDueAt(defaultDueDate());
-      setSafetyAcknowledged(false);
-      setSuccess('Proposal sent. One slot is reserved until they respond.');
     });
   }
 
@@ -81,15 +90,23 @@ export default function CreatePromiseForm({ availableCapacity }: { availableCapa
         <div>
           <label className="field-label" htmlFor={`${prefix}-person`}>Their exact handle</label>
           <div className="relative">
-            <span className="pointer-events-none absolute left-4 top-3.5 text-[#66736b]">@</span>
+            <span className="pointer-events-none absolute left-4 top-3.5 text-[#56645c]">@</span>
             <input id={`${prefix}-person`} className="field-input pl-9" value={promiseeUsername} onChange={event => setPromiseeUsername(event.target.value.toLowerCase().replace(/\s/g, ''))} maxLength={24} autoComplete="off" required />
           </div>
           <p className="field-help">For privacy, handles must match exactly.</p>
         </div>
         <div>
+          <label className="field-label" htmlFor={`${prefix}-invite`}>Their one-time invite code</label>
+          <input id={`${prefix}-invite`} className="field-input uppercase" value={inviteCode} onChange={event => setInviteCode(event.target.value.toUpperCase())} minLength={10} maxLength={48} autoComplete="off" placeholder="P-XXXXXXXX-XXXXXXXX-XXXXXXXX-XXXXXXXX" required />
+          <p className="field-help">Ask them to generate and share a code privately. It prevents handle mix-ups and unsolicited proposals.</p>
+        </div>
+      </div>
+
+      <div className="mt-5 grid gap-5 sm:grid-cols-2">
+        <div>
           <label className="field-label" htmlFor={`${prefix}-due`}>Check-in due</label>
           <input id={`${prefix}-due`} className="field-input" type="datetime-local" value={dueAt} onChange={event => setDueAt(event.target.value)} required />
-          <p className="field-help">There is a three-day grace period for access and life changes.</p>
+          <p className="field-help">Entered in <span suppressHydrationWarning>{creatorTimeZone}</span>. There is a three-day grace period for access and life changes.</p>
         </div>
       </div>
 
@@ -104,7 +121,7 @@ export default function CreatePromiseForm({ availableCapacity }: { availableCapa
       </div>
 
       <details className="mt-5 rounded-xl border border-[#d8d1c3] bg-white/50 p-4">
-        <summary className="cursor-pointer text-sm font-bold text-[#183c2e]">Add context and a change plan <span className="font-normal text-[#66736b]">(recommended)</span></summary>
+        <summary className="cursor-pointer text-sm font-bold text-[#183c2e]">Add context and a change plan <span className="font-normal text-[#56645c]">(recommended)</span></summary>
         <div className="mt-5 space-y-5">
           <div>
             <label className="field-label" htmlFor={`${prefix}-why`}>Why this matters</label>
