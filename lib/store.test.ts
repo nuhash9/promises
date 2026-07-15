@@ -8,6 +8,7 @@ import {
   createRelationshipInvite,
   createSession,
   createUser,
+  deleteAccountRecord,
   deleteSession,
   declinePromiseRecord,
   endPromiseRecord,
@@ -20,6 +21,7 @@ import {
   respondToOutcomeRecord,
   submitOutcomeRecord,
 } from './store';
+import { db } from './db';
 
 const dueAt = Date.now() + 7 * 24 * 60 * 60 * 1000;
 const databasePath = `/tmp/promises-test-${process.pid}.db`;
@@ -40,6 +42,8 @@ let bobId: string;
 let carolId: string;
 let devId: string;
 let erinId: string;
+let fionaId: string;
+let georgeId: string;
 beforeAll(async () => {
   if (existsSync(databasePath)) unlinkSync(databasePath);
   process.env.TURSO_DATABASE_URL = `file:${databasePath}`;
@@ -48,11 +52,15 @@ beforeAll(async () => {
   const carol = await createUser('carol_test', 'hash', 'salt');
   const dev = await createUser('dev_test', 'hash', 'salt');
   const erin = await createUser('erin_test', 'hash', 'salt');
+  const fiona = await createUser('fiona_test', 'hash', 'salt');
+  const george = await createUser('george_test', 'hash', 'salt');
   aliceId = alice.id;
   bobId = bob.id;
   carolId = carol.id;
   devId = dev.id;
   erinId = erin.id;
+  fionaId = fiona.id;
+  georgeId = george.id;
 });
 
 afterAll(async () => {
@@ -148,6 +156,37 @@ describe.sequential('transactional promise protocol', () => {
     const duplicate = await reportPromiseRecord(promise.id, aliceId, 'A duplicate report.');
     expect(first.success && first.alreadyReported).toBe(false);
     expect(duplicate.success && duplicate.alreadyReported).toBe(true);
+  });
+
+  it('preserves a pseudonymous open safety case when either account is deleted', async () => {
+    expect((await createPromiseRecord(fionaId, await input(georgeId, 'george_test', 'safety case'))).success).toBe(true);
+    const promise = (await getDashboard(fionaId))!.promises.find(item => item.promiseeId === georgeId)!;
+    const report = await reportPromiseRecord(promise.id, fionaId, 'Repeated coercive pressure.');
+    expect(report.success).toBe(true);
+    if (!report.success || !report.reportId) throw new Error('Expected a stored report');
+
+    expect((await deleteAccountRecord(georgeId)).success).toBe(true);
+    let stored = await (await db()).execute({
+      sql: `SELECT reporter_id, reported_user_id, reporter_ref, reported_user_ref, promise_id, reason
+        FROM reports WHERE id = ?`,
+      args: [report.reportId],
+    });
+    expect(stored.rows).toHaveLength(1);
+    expect(stored.rows[0].reporter_id).toBe(fionaId);
+    expect(stored.rows[0].reported_user_id).toBeNull();
+    expect(stored.rows[0].promise_id).toBeNull();
+    expect(String(stored.rows[0].reported_user_ref)).toHaveLength(64);
+
+    expect((await deleteAccountRecord(fionaId)).success).toBe(true);
+    stored = await (await db()).execute({
+      sql: 'SELECT reporter_id, reported_user_id, reporter_ref, reported_user_ref, reason FROM reports WHERE id = ?',
+      args: [report.reportId],
+    });
+    expect(stored.rows).toHaveLength(1);
+    expect(stored.rows[0].reporter_id).toBeNull();
+    expect(stored.rows[0].reported_user_id).toBeNull();
+    expect(String(stored.rows[0].reporter_ref)).toHaveLength(64);
+    expect(stored.rows[0].reason).toBe('Repeated coercive pressure.');
   });
 
   it('expires sessions and enforces bounded database rate limits', async () => {

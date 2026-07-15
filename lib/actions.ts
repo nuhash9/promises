@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { createAuthenticatedSession, destroyAuthenticatedSession, getCurrentUser } from './auth';
 import { fingerprint, hashPassword, secretsMatch, verifyPassword } from './security';
 import { notifyReportCreated } from './moderation';
+import { finalizeLoginAttempt } from './login-policy';
 import {
   acceptPromiseRecord,
   blockUserRecord,
@@ -76,10 +77,9 @@ export async function login(usernameInput: string, passwordInput: string): Promi
     return { success: false, error: 'Invalid handle or password' };
   }
 
-  const accountKey = fingerprint(`login-account:${usernameResult.data.toLowerCase()}`);
+  const accountKey = fingerprint(`login-account-failures:${usernameResult.data.toLowerCase()}`);
   const clientKey = await requestClientKey();
   const limited = await enforceLimits([
-    { key: accountKey, max: 8, windowMs: 15 * 60 * 1000 },
     { key: fingerprint(`login-${clientKey}`), max: 30, windowMs: 15 * 60 * 1000 },
     { key: fingerprint('login-global-v1'), max: 500, windowMs: 15 * 60 * 1000 },
   ]);
@@ -91,9 +91,13 @@ export async function login(usernameInput: string, passwordInput: string): Promi
   const valid = user
     ? await verifyPassword(passwordResult.data, user.passwordSalt, user.passwordHash)
     : await verifyPassword(passwordResult.data, '00000000000000000000000000000000', '00'.repeat(64));
-  if (!user || !valid) return { success: false, error: 'Invalid handle or password' };
+  const accepted = await finalizeLoginAttempt(
+    Boolean(user && valid),
+    () => consumeRateLimit(accountKey, 8, 15 * 60 * 1000),
+    () => clearRateLimit(accountKey),
+  );
+  if (!accepted || !user) return { success: false, error: 'Invalid handle or password' };
 
-  await clearRateLimit(accountKey);
   await createAuthenticatedSession(user.id);
   revalidatePath('/', 'layout');
   return { success: true };

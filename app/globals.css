@@ -117,9 +117,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   .meta-divider { color: #b8b1a5; }
   .waiting-copy { color: var(--muted); font-size: .75rem; font-style: italic; }
   .card-safety-menu { margin-top: .8rem; border-top: 1px dashed var(--line); padding-top: .7rem; color: var(--muted); font-size: .7rem; }
-  .card-safety-menu summary { width: fit-content; cursor: pointer; }
+  .card-safety-menu summary { display: flex; width: fit-content; min-height: 44px; align-items: center; cursor: pointer; padding: .55rem .15rem; }
   .card-safety-menu > div { margin-top: .5rem; display: flex; flex-wrap: wrap; gap: .8rem; }
-  .card-safety-menu button { border: 0; border-bottom: 1px solid currentColor; background: transparent; padding: 0; color: var(--muted); cursor: pointer; }
+  .card-safety-menu button { display: inline-flex; min-height: 44px; align-items: center; border: 0; border-bottom: 1px solid currentColor; background: transparent; padding: .55rem .2rem; color: var(--muted); cursor: pointer; font-size: .8rem; }
 }
 
 button:disabled { cursor: not-allowed; opacity: .55; }
@@ -137,4 +137,6 @@ button:disabled { cursor: not-allowed; opacity: .55; }
   .card-footer { align-items: flex-start; flex-direction: column; }
   .commitment-card { padding: 1rem; }
   .card-topline { align-items: flex-start; }
+  .card-safety-menu > div { flex-direction: column; gap: 0; }
+  .card-safety-menu button { width: 100%; justify-content: flex-start; }
 }

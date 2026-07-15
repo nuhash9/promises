@@ -44,7 +44,8 @@ npm run reports:review -- resolve REPORT_ID resolved_no_action "Reason for the d
 Equivalent Turso/libSQL commands for incident recovery are below (bind values; never interpolate user input):
 
 ```sql
-SELECT id, reporter_id, reported_user_id, promise_id, reason, created_at, status
+SELECT id, reporter_id, reported_user_id, reporter_ref, reported_user_ref,
+       promise_id, reason, created_at, status
 FROM reports
 WHERE status = 'open'
 ORDER BY created_at ASC
@@ -59,6 +60,8 @@ UPDATE reports SET status = 'resolved_actioned' WHERE id = ?;
 ```
 
 Use a transaction for account suspension and session revocation. A suspension is a safety containment action, not a public judgment. Restore access only after documented review by the named owner or a designated second reviewer.
+
+Account deletion removes handles, account credentials, promise content, and direct report-to-account links. Open, reviewing, and escalated cases retain only the report reason, lifecycle fields, and one-way pseudonymous case references so either party cannot erase an unresolved safety case. Never attempt to reverse or publicly expose those references.
 
 ## Urgent-safety boundary
 

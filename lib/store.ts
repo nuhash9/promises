@@ -7,7 +7,7 @@ import {
   OUTCOME_RESPONSE_TTL_MS,
   getOutcomeStatus,
 } from './domain';
-import { createId, createInviteCode, hashInviteCode } from './security';
+import { createId, createInviteCode, fingerprint, hashInviteCode } from './security';
 import type {
   DashboardData,
   PromiseStatus,
@@ -651,10 +651,20 @@ export async function reportPromiseRecord(
   const reportId = createId();
   const inserted = await client.execute({
     sql: `INSERT INTO reports
-      (id, reporter_id, reported_user_id, promise_id, reason, created_at, status)
-      VALUES (?, ?, ?, ?, ?, ?, 'open')
+      (id, reporter_id, reported_user_id, reporter_ref, reported_user_ref,
+        promise_id, reason, created_at, status)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open')
       ON CONFLICT(reporter_id, promise_id) DO NOTHING`,
-    args: [reportId, userId, reportedUserId, promiseId, reason, Date.now()],
+    args: [
+      reportId,
+      userId,
+      reportedUserId,
+      fingerprint(`reporter:${userId}`),
+      fingerprint(`reported:${reportedUserId}`),
+      promiseId,
+      reason,
+      Date.now(),
+    ],
   });
   return { success: true, reportId, alreadyReported: inserted.rowsAffected === 0 };
 }
@@ -685,7 +695,8 @@ export async function getAccountExport(userId: string) {
       args: [userId],
     }),
     client.execute({
-      sql: `SELECT id, reporter_id, reported_user_id, promise_id, reason, created_at, status
+      sql: `SELECT id, reporter_id, reported_user_id, reporter_ref, reported_user_ref,
+        promise_id, reason, created_at, status
         FROM reports WHERE reporter_id = ? ORDER BY created_at DESC`,
       args: [userId],
     }),

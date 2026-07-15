@@ -18,14 +18,14 @@ try {
     const result = await client.execute(`SELECT
         r.id,
         datetime(r.created_at / 1000, 'unixepoch') AS created_utc,
-        reporter.username AS reporter,
-        reported.username AS reported_account,
+        COALESCE(reporter.username, 'deleted:' || substr(r.reporter_ref, 1, 12)) AS reporter,
+        COALESCE(reported.username, 'deleted:' || substr(r.reported_user_ref, 1, 12)) AS reported_account,
         r.promise_id,
         r.reason,
         r.status
       FROM reports r
-      JOIN users reporter ON reporter.id = r.reporter_id
-      JOIN users reported ON reported.id = r.reported_user_id
+      LEFT JOIN users reporter ON reporter.id = r.reporter_id
+      LEFT JOIN users reported ON reported.id = r.reported_user_id
       WHERE r.status IN ('open', 'reviewing', 'escalated')
       ORDER BY r.created_at ASC`);
     console.table(result.rows.map(row => ({ ...row })));

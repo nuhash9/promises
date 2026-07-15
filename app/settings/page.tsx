@@ -24,7 +24,7 @@ export default async function SettingsPage() {
 
       <section className="mt-8 rounded-[1.5rem] border border-[#e9b39f] bg-[#fff8f4] p-6">
         <h2 className="font-display text-2xl font-bold text-[#79351f]">Delete account</h2>
-        <p className="mt-2 text-sm leading-6 text-[#6f5147]">This permanently removes the account, sessions, promise content, and relationship data. It cannot be undone. Export first if you want a copy.</p>
+        <p className="mt-2 text-sm leading-6 text-[#6f5147]">This permanently removes credentials, handle, sessions, promise content, relationship data, and direct account links. An unresolved safety case retains only its reason, status, dates, and one-way pseudonymous references so either party cannot erase it. This cannot be undone. Export first if you want a copy.</p>
         <DeleteAccountForm />
       </section>
 

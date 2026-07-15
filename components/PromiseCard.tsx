@@ -26,7 +26,7 @@ const STATUS_LABELS: Record<PromiseWithPeople['status'], string> = {
   active: 'In progress',
   awaiting_confirmation: 'Compare perspectives',
   kept: 'Kept together',
-  needs_repair: 'Different views',
+  needs_repair: 'Follow-up open',
   repaired: 'Next step shared',
   declined: 'Declined',
   cancelled: 'Withdrawn',
@@ -89,7 +89,11 @@ export default function PromiseCard({ promise, currentUserId }: PromiseCardProps
   const otherPerson = isPromiser ? promise.promisee : promise.promiser;
   const statusLabel = promise.status === 'declined' && promise.recipientNote
     ? 'Changes requested'
-    : STATUS_LABELS[promise.status];
+    : promise.status === 'needs_repair' && promise.recipientPerspective === 'different_view'
+      ? 'Different perspectives'
+      : promise.status === 'needs_repair' && promise.recipientPerspective === 'aligned'
+        ? 'Not completed as agreed'
+        : STATUS_LABELS[promise.status];
   const closesAt = automaticCloseAt(promise);
 
   const run = (action: () => Promise<{ success: boolean; error?: string }>, successMessage?: string) => {

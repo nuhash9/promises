@@ -41,8 +41,8 @@ This preserves the useful part of a stake—opportunity cost—without creating 
 3. The recipient accepts, declines, or requests changes. A change request closes the draft and releases capacity; a revised agreement needs a fresh code. Acceptance requires a free slot and activates the agreement for both people.
 4. The promiser checks in first using one of five honest outcomes and adds context.
 5. The recipient records whether their perspective aligns and adds their own context.
-6. Only “completed as agreed” plus aligned perspectives resolves as kept.
-7. Every other combination records that the views differ. Either participant may offer an optional repair, replacement, new conversation, or closure.
+6. Only “completed as agreed” plus aligned perspectives resolves as kept. An aligned non-completion records only that the agreement was not completed as written; it does not claim the people disagree.
+7. A genuinely different perspective is labeled as such. In either kind of unresolved outcome, either participant may offer an optional repair, replacement, new conversation, or closure.
 8. Stale proposals expire. Active promises close neutrally after a 72-hour post-deadline grace period. Unanswered outcome check-ins close without a shared resolution after seven days. Every automatic-close deadline is shown on the record.
 
 Either participant may close an active or unresolved promise immediately without assigning blame. Blocking also closes every shared open promise and prevents new proposals in either direction.
